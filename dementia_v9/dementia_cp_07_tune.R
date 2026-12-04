@@ -2,15 +2,34 @@
 ## dementia_cp_07_tune.R
 ## Change-point search with switchable settings, for trying variants of the method on one cohort file.
 ##
+## SETTINGS CARD. Set these in the R console before source(); this file itself is not meant to be edited. Defaults in brackets.
+##   1. What to analyse (choose for each disease before looking at change points)
+##        COHORT ("dementia"; "cvd"; "custom" with IN_CSV, OUTCOME, TIME, AGE_COL, DISEASE, AGE_MIN, AGE_MAX): the cohort file
+##        BIOMARKERS (sbp, bmi, ldlc, hdl, trig)       ADJUST (none): extra columns in every per-age model
+##   2. Method. The main analysis uses the values in brackets. With another value the run prints "method settings: NOT those of
+##      the main analysis" and the change, and the log records it.
+##        SEARCH ("ft" = line 3; for dementia and cvd the default of this script is "exact", the exact search per biomarker)
+##        BIC_C (rule 3; dementia 2.5)   penalty multiplier: a number, or "rule3"
+##        BIN_MIN_EVENTS (40)            fewest cases in an age group
+##        FT_EPS0 (1), FT_DECAY (0.5), FT_STAGES (6)   fine-tuning of line 3
+##        MAX_JUMPS (6)                  most jumps of one biomarker in the exact search
+##        MEASURED_ONLY (none)           keep only people whose value of these biomarkers was measured
+##        METHOD ("fixed"; "paper" = the dementia paper's original method, for comparison)
+##   3. Running (no effect on the change points): N_CORES, NULL_SIMS, N_BOOT, PRINT_PERAGE, LABEL, OUT_DIR, KEEP_SETTINGS
+##   4. Fixed parts of the method: AGE_EST, WEIGHT, BASE_PEN, STANDARDIZE, CRIT, ADAPT_INIT, MAX_STAGES, DF_CAP, MIN_EVENTS, H_MAX,
+##      REFIT, GAMMA, ALPHA_STEP, RESAMPLE, SHAPE, rule 3 itself (grid, 5% / 10%, 500 data sets) and the code. A run that changes one
+##      of these settings stops, unless ALLOW_FIXED <- TRUE is set; the output then says that the method itself was changed.
+## A setting set in the console holds for one run; after the run it is cleared (COHORT and the cohort settings are kept).
+##
 ## METHOD <- "fixed" (default): the paper's two-step idea with its weak points repaired
 ##     - per-age estimates from one-year age groups that do not overlap (so they are independent);
 ##     - the fit is weighted by each estimate's standard error;
 ##     - the starting level of each curve is not penalized (only jumps are);
 ##     - sparsegl does not rescale the design (a jump costs the same at every age);
 ##     - a staircase is judged by BIC with the known error variance: misfit + BIC_C x log(n) for each jump;
-##     - SEARCH <- "exact" (default): for each biomarker, the staircase with the smallest criterion is found exactly
+##     - SEARCH <- "exact" (default for dementia and cvd): for each biomarker, the staircase with the smallest criterion is found exactly
 ##       (dynamic programming over every possible set of jump ages). Nothing is left to a search heuristic.
-##       SEARCH <- "ft": line 3 fine-tuned. The sparse group lasso, re-weighted step by step: after each stage every jump gets a
+##       SEARCH <- "ft" (default for custom cohorts): line 3 fine-tuned. The sparse group lasso, re-weighted step by step: after each stage every jump gets a
 ##       new penalty weight 1 / (|jump| + eps) and every age 1 / (size of its jumps + eps), with eps halved every stage, so the
 ##       jumps that keep being supported are penalised less and less. Each stage picks the mixing weight and the penalty strength
 ##       by the combined criterion: misfit + log(n) x ((BIC_C - 1) per change age + 1 per jump), so one biomarker jumping on its
@@ -51,13 +70,18 @@
 ##     not at risk for this disease), when the follow-up time is missing or not above 0, when the age is outside AGE_MIN-AGE_MAX, or when
 ##     a biomarker is missing; the numbers left out are printed. No other row rule is applied: the file holds the rows to analyse.
 ##     BIOMARKERS and ADJUST name numeric (ADJUST: numeric or text) columns of the file, with plain names (letters, digits, '.', '_').
+## Version 8.4: the settings card at the top and its check (a run that is not the main analysis says so; a fixed part of the method
+##     stops the run unless ALLOW_FIXED <- TRUE); for custom cohorts line 3 (SEARCH = "ft", with rule 3) is the default search.
 ## =============================================================================
 
 .opt <- function(name, default) if (exists(name, envir = globalenv(), inherits = FALSE)) get(name, envir = globalenv()) else default
 .TUNE_NAMES <- c("METHOD", "LABEL", "BIOMARKERS", "N_BOOT", "N_CORES", "AGE_EST", "WEIGHT", "BASE_PEN", "STANDARDIZE", "CRIT",
                  "ADAPT_INIT", "MAX_STAGES", "DF_CAP", "MIN_EVENTS", "H_MAX", "BIN_MIN_EVENTS", "BIC_C", "GAMMA", "ALPHA_STEP", "RESAMPLE", "REFIT", "SHAPE",
                  "PRINT_PERAGE", "KEEP_SETTINGS", "SEARCH", "MAX_JUMPS", "NULL_SIMS", "ADJUST", "MEASURED_ONLY",
-                 "FT_EPS0", "FT_DECAY", "FT_STAGES")
+                 "FT_EPS0", "FT_DECAY", "FT_STAGES", "ALLOW_FIXED")
+## group 4 of the settings card: settings that define the method (see the settings check after the Settings block)
+.SET_FIXED <- c("AGE_EST", "WEIGHT", "BASE_PEN", "STANDARDIZE", "CRIT", "ADAPT_INIT", "MAX_STAGES", "DF_CAP", "MIN_EVENTS", "H_MAX",
+                "REFIT", "GAMMA", "ALPHA_STEP", "RESAMPLE")
 
 ## ---- cohort: "dementia" (default) or "cvd"; COHORT and AGE_MIN stay set for the R session, like IN_CSV -----------------
 .COH <- tolower(as.character(.opt("COHORT", "dementia")))
@@ -143,7 +167,7 @@ if (!identical(.shape, "step")) stop("SHAPE = \"slope\" is switched off: in simu
 ## change point in 41% of simulated data sets at BIC_C = 1.5, 11% at 2, 3% at 2.5 and 1% at 3. Every run re-computes these
 ## rates for its own data (table 'Change points at other penalty multipliers').
 FIXED_BIC_C_EXACT <- 2.5
-.search <- match.arg(as.character(.opt("SEARCH", if (cfg$METHOD == "paper") "sgl" else "exact")), c("exact", "sgl", "ft"))
+.search <- match.arg(as.character(.opt("SEARCH", if (cfg$METHOD == "paper") "sgl" else if (.COH == "custom") "ft" else "exact")), c("exact", "sgl", "ft"))
 if (cfg$METHOD == "paper" && .search %in% c("exact", "ft")) { suppressWarnings(rm(list = intersect("SEARCH", ls(envir = globalenv())), envir = globalenv()))
   stop("METHOD = \"paper\" has its own search; SEARCH = \"exact\" and \"ft\" belong to METHOD = \"fixed\".", call. = FALSE) }
 .bic_in <- .opt("BIC_C", NULL)
@@ -183,6 +207,30 @@ cfg$BIC_C          <- if (cfg$RULE3) .pre$BIC_C else as.numeric(.opt("BIC_C", .p
 cfg$GAMMA          <- as.numeric(.opt("GAMMA", 1))                                     # adaptive-weight exponent
 cfg$ALPHA_STEP     <- as.numeric(.opt("ALPHA_STEP", 0.05))                             # grid step for the lasso / group-lasso mix
 KEEP <- isTRUE(.opt("KEEP_SETTINGS", FALSE))
+## ---- settings check (see the settings card in the header) ------------------------------------------------------------------
+## group 4: a fixed part of the method that was set to another value stops the run, unless ALLOW_FIXED <- TRUE
+.fx_main <- list(AGE_EST = .pre$AGE_EST, WEIGHT = .pre$WEIGHT, BASE_PEN = .pre$BASE_PEN, STANDARDIZE = .pre$STANDARDIZE, CRIT = .pre$CRIT,
+                 ADAPT_INIT = .pre$ADAPT_INIT, MAX_STAGES = .pre$MAX_STAGES, DF_CAP = 1, MIN_EVENTS = 100, H_MAX = 10, REFIT = .pre$REFIT,
+                 GAMMA = 1, ALPHA_STEP = 0.05, RESAMPLE = .pre$RESAMPLE)
+.fx_changed <- Filter(function(n) exists(n, envir = globalenv(), inherits = FALSE) &&
+                        !identical(as.character(cfg[[n]]), as.character(.fx_main[[n]])), .SET_FIXED)
+if (length(.fx_changed) && !isTRUE(.opt("ALLOW_FIXED", FALSE)))
+  stop(sprintf(paste0("%s: a fixed part of the method (group 4 of the settings card at the top of dementia_cp_07_tune.R). Remove it with ",
+                      "rm(%s) to run the method as it is, or set ALLOW_FIXED <- TRUE to change the method itself (the output then says so)."),
+               paste(.fx_changed, collapse = ", "), paste(.fx_changed, collapse = ", ")), call. = FALSE)
+## group 2: is this run the main analysis? Every difference is printed under Settings and kept in the log
+.mult <- if (cfg$RULE3) "rule 3" else format(cfg$BIC_C); .mult_main <- if (.COH == "dementia") "2.5" else "rule 3"
+NOT_MAIN <- c(
+  if (cfg$METHOD == "paper") "METHOD \"paper\" (the dementia paper's original method)",
+  if (cfg$METHOD != "paper" && cfg$SEARCH != "ft") sprintf("SEARCH \"%s\" (main: \"ft\", line 3)", cfg$SEARCH),
+  if (cfg$METHOD != "paper" && cfg$SEARCH == "ft" && !identical(.mult, .mult_main)) sprintf("BIC_C %s (main: %s)", .mult, .mult_main),
+  if (!isTRUE(all.equal(cfg$BIN_MIN_EVENTS, 40))) sprintf("BIN_MIN_EVENTS %g (main: 40)", cfg$BIN_MIN_EVENTS),
+  if (cfg$SEARCH == "ft" && !isTRUE(all.equal(c(cfg$FT_EPS0, cfg$FT_DECAY, cfg$FT_STAGES), c(1, 0.5, 6))))
+    sprintf("fine-tuning eps %g, x %g, %d stages (main: 1, 0.5, 6)", cfg$FT_EPS0, cfg$FT_DECAY, cfg$FT_STAGES),
+  if (!identical(cfg$MAX_JUMPS, 6L)) sprintf("MAX_JUMPS %d (main: 6)", cfg$MAX_JUMPS),
+  if (length(cfg$MEASURED_ONLY)) sprintf("MEASURED_ONLY %s (main: none)", paste(cfg$MEASURED_ONLY, collapse = ", ")),
+  if (length(.fx_changed)) sprintf("FIXED PARTS OF THE METHOD CHANGED (ALLOW_FIXED): %s", paste(vapply(.fx_changed, function(n)
+    sprintf("%s %s (method: %s)", n, paste(as.character(cfg[[n]]), collapse = ","), as.character(.fx_main[[n]])), ""), collapse = ", ")))
 if (cfg$RULE3 && cfg$SEARCH != "ft") stop("BIC_C = \"rule3\" sets the multiplier of line 3: it needs SEARCH = \"ft\".", call. = FALSE)
 cfg$AGE_MIN        <- COH$age_min
 cfg$AGE_MAX        <- COH$age_max                                      # oldest age at baseline used (79 for dementia and CVD)
@@ -193,7 +241,7 @@ if (cfg$ADAPT_INIT == "ridge") cfg$MAX_STAGES <- max(1L, cfg$MAX_STAGES)
 if (cfg$SEARCH %in% c("exact", "ft") && (cfg$AGE_EST != "bins" || cfg$WEIGHT != "se" || cfg$BASE_PEN || cfg$CRIT != "known"))
   stop("SEARCH = \"exact\" or \"ft\" needs AGE_EST = \"bins\", WEIGHT = \"se\", BASE_PEN = FALSE and CRIT = \"known\" (the METHOD = \"fixed\" defaults).", call. = FALSE)
 
-SCRIPT_VERSION <- "8.3 (2026-12-04)"
+SCRIPT_VERSION <- "8.4 (2026-12-04)"
 t0 <- Sys.time()
 options(width = 170)
 for (p in c("dplyr", "tidyr", "purrr", "tibble", "broom", "sparsegl")) {
@@ -622,6 +670,8 @@ if (cfg$RULE3) {                    # rule 3 needs the standard errors of the pe
   cfg$BIC_C <- R3$bic
 }
 cat(sprintf("  script: dementia_cp_07_tune.R, version %s\n", SCRIPT_VERSION))
+cat(sprintf("  method settings: %s\n", if (length(NOT_MAIN)) paste0("NOT those of the main analysis (a sensitivity or comparison run): ",
+                                                                  paste(NOT_MAIN, collapse = "; ")) else "those of the main analysis"))
 cat(sprintf("  input: %s | N %s, %s cases %s%s\n", basename(loc), cnt(N_ALL), COH$label, cnt(EV_ALL), COH$note))
 if (!is.null(CUST_DROP)) cat("  ", drop_txt(CUST_DROP, cfg$AGE_MIN, cfg$AGE_MAX), "\n", sep = "")
 if (!is.null(R3)) cat(sprintf("  penalty: %s\n", rule3_txt(R3)))
@@ -940,7 +990,8 @@ row <- data.frame(time = format(Sys.time(), "%Y-%m-%d %H:%M", tz = "UTC"), label
                   crit_steps = if (is.na(DESC[["step"]])) "" else sprintf("%.1f", DESC[["step"]]), line_for = paste(line_bm, collapse = "+"), version = SCRIPT_VERSION,
                   search = cfg$SEARCH, ft_settings = if (cfg$SEARCH == "ft") sprintf("eps %g, x %g, %d stages", cfg$FT_EPS0, cfg$FT_DECAY, cfg$FT_STAGES) else "", other_penalties = PEN_TAB, step_vs_line = STEP_LINE, adjust = paste(cfg$ADJUST, collapse = "+"), measured_only = paste(cfg$MEASURED_ONLY, collapse = "+"),
                   share_no_cp = if (is.na(zero_share)) "" else sprintf("%.0f%%", 100 * zero_share),
-                  bic_c2 = if (is.null(T2)) "" else format(T2$bic), change_points2 = if (is.null(T2)) "" else paste(T2$cps, collapse = " "), stringsAsFactors = FALSE)
+                  bic_c2 = if (is.null(T2)) "" else format(T2$bic), change_points2 = if (is.null(T2)) "" else paste(T2$cps, collapse = " "),
+                  main_analysis = if (length(NOT_MAIN)) paste("no:", paste(NOT_MAIN, collapse = "; ")) else "yes", stringsAsFactors = FALSE)
 old <- if (file.exists(log_file)) tryCatch(utils::read.csv(log_file, stringsAsFactors = FALSE, colClasses = "character"), error = function(e) NULL)
 if (!is.null(old) && nrow(old) && !"search" %in% names(old)) old$search <- "sgl"   # runs logged before version 6 all used the lasso-path search
 row[] <- lapply(row, as.character)
@@ -966,4 +1017,5 @@ for (i in seq_len(nrow(tl))) {
 cat(sprintf("\nruntime %.1f min\n", as.numeric(difftime(Sys.time(), t0, units = "mins"))))
 TUNE_RESULT <- R0; TUNE_RESULT$bic_c <- cfg$BIC_C; TUNE_RESULT$rule3 <- R3; TUNE_RESULT$cohort <- .COH; TUNE_RESULT$tier2 <- T2
 TUNE_RESULT$n_all <- N_ALL; TUNE_RESULT$ev_all <- EV_ALL; TUNE_RESULT$file <- loc; TUNE_RESULT$outcome <- COH$out; TUNE_RESULT$label <- COH$label
+TUNE_RESULT$not_main <- NOT_MAIN   # empty = the settings of the main analysis
 if (!KEEP) suppressWarnings(rm(list = intersect(.TUNE_NAMES, ls(envir = globalenv())), envir = globalenv()))

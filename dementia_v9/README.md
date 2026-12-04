@@ -71,6 +71,25 @@ source("~/dementia_cp_13_sensitivity.R")     # settings grid (about 1 h on 4 cor
 
 R packages: bigrquery, jsonlite, lubridate, dplyr, tidyr, purrr, tibble, broom, sparsegl, gglasso, flam, survival.
 
+## Settings: what may be changed
+
+Settings are set in the R console before `source()`; the scripts themselves are not meant to be edited. Each script
+starts with a settings card that sorts its settings into four groups:
+
+1. **What to analyse**, chosen for each disease before looking at change points: the cohort file and its columns, the
+   age range, `BIOMARKERS`, `ADJUST`, `COX_COVARIATES`.
+2. **Method.** The main analysis uses fixed values: line 3 (`SEARCH <- "ft"`), the multiplier by rule 3 (dementia: 2.5),
+   at least 40 cases per age group (`BIN_MIN_EVENTS`), the fine-tuning of line 3 (`FT_EPS0` 1, `FT_DECAY` 0.5,
+   `FT_STAGES` 6) and no `MEASURED_ONLY`. With another value the run is a sensitivity or comparison run: the output
+   prints "method settings: NOT those of the main analysis" with the change, and 07 records it in its log.
+   `dementia_cp_13_sensitivity.R` runs the planned grids of these settings.
+3. **Running**, with no effect on the change points: cores, number of simulated data sets, figures, output folders.
+4. **Fixed**: everything else, including the weights, the criterion, rule 3 itself and the code of lines 1 and 2. A run
+   that changes one of these settings stops, unless `ALLOW_FIXED <- TRUE` is set; the output then says that the method
+   itself was changed.
+
+A setting holds for one run and is cleared afterwards; `COHORT` and the cohort settings stay set for the R session.
+
 ## Other diseases (`COHORT <- "custom"`)
 
 The change-point scripts (07, 08, 10 and 13) also run on cohorts built elsewhere: one file per disease, or one file
@@ -107,8 +126,8 @@ COHORT <- "custom"; IN_CSV <- "~/cohorts/asthma.csv"; OUTCOME <- "asthma"; DISEA
 PB <- c("sbp", "bmi", "ldlc", "hdl", "trig")
 BIOMARKERS <- PB; ADJUST <- c("sex_at_birth", "statin"); source("~/dementia_cp_08_compare.R")   # lines 1-3, both tiers
 BIOMARKERS <- PB; source("~/dementia_cp_10_cox.R")                                                # Cox, same covariates
-BIOMARKERS <- PB; ADJUST <- c("sex_at_birth", "statin"); SEARCH <- "ft"; PRINT_PERAGE <- TRUE
-source("~/dementia_cp_07_tune.R")                                                                 # line 3 in detail, with a figure
+BIOMARKERS <- PB; ADJUST <- c("sex_at_birth", "statin"); PRINT_PERAGE <- TRUE
+source("~/dementia_cp_07_tune.R")                       # line 3 (with rule 3, the default for custom cohorts) in detail, with a figure
 ```
 
 Many diseases: `cp_batch.R` runs 08 and 10 for every row of a disease table and writes one summary table.
@@ -145,12 +164,18 @@ Options:
 - `RERUN`: `FALSE` (default) skips diseases already done or skipped, so an interrupted run can be started again;
   diseases that stopped with an error always run again.
 - `N_CORES`: cores for rule 3 (default: all cores of the machine).
+- `BIN_MIN_EVENTS` and `BIC_STRICT`: a sensitivity run over all diseases, with another number of cases per age group
+  (main analysis: 40) or a multiplier set by hand (main analysis: rule 3; with `BIC_STRICT` set, rule 3 is not run, so
+  there are no false-alarm rates and no second tier). The column `method` of the summary names the change, and the run
+  needs its own `OUT_ROOT`: the script stops if `OUT_ROOT` holds results of other settings. Other settings of the
+  method cannot be changed in the batch; the script stops if one is set in the session.
 
 `cp_batch_summary.csv` has one row per disease:
 
 | Column | Content |
 |---|---|
 | `status` | `done`, `skipped` (too few cases) or `error` with the message |
+| `method` | `main analysis`, or the settings of a sensitivity run |
 | `n`, `cases` | people and cases analysed (1 to 20 shown as `<=20`) |
 | `multiplier`, `false_alarm` | penalty multiplier of the main result (rule 3) and its false-alarm rate |
 | `change_ages`, `change_points` | line 3, main result: the change ages, and the ages of each biomarker |

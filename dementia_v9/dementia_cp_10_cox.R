@@ -1,6 +1,15 @@
 ## =============================================================================
 ## dementia_cp_10_cox.R
 ## The last step of the paper: the change points of each line used in Cox models of time to dementia.
+##
+## SETTINGS CARD. Set these in the R console before source(); this file itself is not meant to be edited. Defaults in brackets.
+##   1. What to analyse: COHORT and the cohort settings (as for dementia_cp_07_tune.R); BIOMARKERS (sbp, bmi, ldlc, hdl, trig);
+##      COX_COVARIATES (custom cohorts only; default: the ADJUST of the dementia_cp_08_compare.R run on the same file and outcome)
+##   2. Change points: those of the dementia_cp_08_compare.R run in this R session (the main analysis). CP_SETS gives other sets by
+##      hand; the output then names CP_SETS as their source.
+##   3. Running (no effect on the results): SHOW_ALL_HR (FALSE), TUNE_FILE (~/dementia_cp_07_tune.R)
+##   4. Fixed: everything else (the Cox models, the random 60/40 split with seed 42, the spline for age).
+##
 ##   1. Age regimes, as in step 8 of the paper's scripts:
 ##        Surv(time2, Dementia) ~ age regimes + 5 biomarkers (per SD) + 9 categorical covariates
 ##      Cox BIC on all people, and C-index on a held-out 40% (model fitted on a random 60%, seed 42, as in the scripts).

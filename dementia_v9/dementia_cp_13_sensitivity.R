@@ -3,6 +3,15 @@
 ## Line 3 (sparse group lasso, fine-tuned) on the paper's five biomarkers: how much do the change points depend on the
 ## settings of the method?
 ##
+## SETTINGS CARD. Set these in the R console before source(); this file itself is not meant to be edited. Defaults in brackets.
+##   1. What to analyse: COHORT and the cohort settings (as for dementia_cp_07_tune.R); custom cohorts also BIOMARKERS and ADJUST
+##      (default: those of the dementia_cp_08_compare.R run on the same file and outcome in this R session)
+##   2. Method: nothing to set. This script is the sensitivity analysis: it runs the grids below, written down before the run, and
+##      marks the setting of the main analysis with '<- main'.
+##   3. Running: N_CORES (all cores), NULL_SIMS (dementia 400; cvd and custom 500, as rule 3; fewer is faster, but the rates and the
+##      multipliers by rule 3 are then less exact), IN_CSV, TUNE_FILE (~/dementia_cp_07_tune.R)
+##   4. Fixed: everything else, including the grids.
+##
 ## The main analysis is NOT changed by this script. Its settings were fixed before its results were seen:
 ##   age groups of at least 40 dementia cases; fine-tuning eps 1, halved at every stage, at most 6 stages; penalty
 ##   multiplier 2.5 = the smallest with a false alarm of at most 5% in data with no change (rule 3 of
