@@ -16,7 +16,7 @@
 ##      dementia_cp_07_tune.R that this script does not use (METHOD, SEARCH, BIC_C, FT_EPS0, FT_DECAY, FT_STAGES, MAX_JUMPS) stop the
 ##      run with a message; try them with dementia_cp_07_tune.R or dementia_cp_13_sensitivity.R.
 ##
-##   A. The paper's three lines as written in github.com/HowieRosier/Fused-Lasso (dementia/):
+##   A. The paper's three lines as written in github.com/HowieRosier/Fused-Lasso (archive/dementia_paper_2026-05/):
 ##        line 1  step2_group_lasso.R         group lasso, all biomarkers share the change points   (package gglasso)
 ##        line 2  step1_fused_lasso.R         fused lasso, each biomarker on its own                (package flam)
 ##        line 3  step3_sparse_group_lasso.R  sparse group lasso                                    (package sparsegl)

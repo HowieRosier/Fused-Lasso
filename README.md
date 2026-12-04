@@ -1,53 +1,26 @@
-# Fused-Lasso
-Change points detection for All Of Us
+# Fused-Lasso: change points of biomarker effects with age
 
-# Age-varying biomarker effects
+Ages at which the effect of a biomarker on disease risk changes, estimated on the All of Us Researcher Workbench
+(Controlled Tier v9 data, C2025Q4R6). The code runs in R inside the Workbench; this repository holds code only.
 
-Detect age-dependent change points in biomarker effects on CVD risk.
-A per-age sliding-window logistic GLM gives a coefficient curve
-$\beta_k(\text{age})$ per biomarker; two lasso variants then recover
-piecewise-constant structure:
+## Start here
 
-- **Step 1** — per-biomarker fused lasso (`flam::flamCV`)
-- **Step 2** — shared change points across biomarkers (`gglasso::cv.gglasso`)
+| To ... | Go to |
+|---|---|
+| run the method on other diseases, one at a time or many at once | [`change_points/`](change_points/): its README says what the cohort file needs, which settings may be changed, and how to run the batch script `cp_batch.R` |
+| run the dementia study | [`dementia_v9/`](dementia_v9/) |
+| run the CVD study (first MI or stroke) | [`cvd_v9/`](cvd_v9/) |
+| look at earlier versions | [`archive/`](archive/) (not used by the current code) |
 
-Each step refines age into bins at the detected change points, fits a Cox
-model, and reports the held-out C-index.
+## Folders
 
-## Layout
+| Folder | Content |
+|---|---|
+| `change_points/` | The method: five scripts used for every disease (line 3 and the two baselines, the penalty by rule 3, the Cox evaluation, sensitivity analyses, the batch script) |
+| `dementia_v9/` | Dementia: cohort, further biomarkers, biomarker screen, and the run order of the dementia study |
+| `cvd_v9/` | CVD: cohort and the run order of the CVD study |
+| `archive/` | Earlier versions (April and May 2026) |
 
-```
-R/
-├── 00_prepare_data.R     # merge PRS, 60/20/20 split
-├── step1_fused_lasso.R   # per-biomarker fused lasso
-└── step2_group_lasso.R   # shared group lasso
-```
-
-## Run
-
-```r
-install.packages(c("dplyr","purrr","tibble","broom","tidyr",
-                   "Matrix","survival","flam","gglasso"))
-
-source("R/00_prepare_data.R")   # once
-source("R/step1_fused_lasso.R")
-source("R/step2_group_lasso.R")
-```
-
-## Inputs
-
-- `data/relax_prevent_cohort_time_prs.csv` — cohort (`time2`, `cvd`, `age`, biomarkers `sbp/bmi/hdl/tc/scre`, covariates)
-- `data/prs_top100.tsv` — PRS (`IID`, `PRS_STD`)
-
-## Outputs
-
-`result/` — change point tables and fused coefficient curves for each step.
-
-## Dementia and CVD analyses on All of Us v9
-
-The current code for the dementia analysis (cohort construction, the fine-tuned sparse group lasso, the two
-baselines, Cox evaluation and sensitivity checks) is in [`dementia_v9/`](dementia_v9/); see its README for the
-run order. The CVD analysis (first MI or stroke) uses the same change-point scripts; its cohort and run order are
-in [`cvd_v9/`](cvd_v9/). Other diseases use the same scripts with `COHORT <- "custom"`, and
-`dementia_v9/cp_batch.R` runs many diseases from one table (see the dementia_v9 README). The folders `dementia/`,
-`standard/` and `v2/` hold the earlier versions.
+To run anything, copy the scripts to the home folder of an R app in the Workbench; the READMEs list which ones.
+Results leave the Workbench only as model-level numbers, following the All of Us Data and Statistics Dissemination
+Policy (no participant-level data; no counts of 1 to 20).
