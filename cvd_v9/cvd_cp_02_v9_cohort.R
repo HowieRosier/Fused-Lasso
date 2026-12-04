@@ -2,7 +2,7 @@
 ## cvd_cp_02_v9_cohort.R
 ## CVD change-point analysis -- cohort on the current All of Us data (v9, C2025Q4R6).
 ##
-## Design (from Ziye's CVD cohort, the "relax cohort" of the manuscript notes, with the corrections below):
+## Design (from Ziye's CVD cohort, the "relax cohort" of the manuscript notes, with the changes below):
 ##   EHR participants with an outpatient visit (9202); no record of an MI or a stroke of any type before 2010 (as for t0 below);
 ##   index date = first SBP / first serum creatinine after 2009, Ziye's rule: same calendar year -> the later date;
 ##     only one of the two -> that one; more than 365 days apart -> the earlier; otherwise the later; index year 2010-2018;
@@ -24,7 +24,7 @@
 ##   code below them), of a coronary bypass / stent / angioplasty (status or history codes, by name) or of heart failure ('Heart
 ##   failure' and every code below it) excludes; never an outcome event. Written as cvd_v9_broad_analysis_<CDR>.csv, so the main
 ##   file stays as it is. The main analysis keeps PRIOR_CVD = "narrow" (only the outcome diseases).
-## Corrections of Ziye's code:
+## Changes from the original CVD cohort code:
 ##   1. MI and stroke include all descendant codes (concept_ancestor). Stroke roots: Ziye's 4310996, cerebral infarction
 ##      (443454) and cerebrovascular accident (381316). A root whose name is not an MI / stroke name is left out (section 1).
 ##      Codes of old, healed or silent MI and of sequelae count for the exclusion, not as new events;
