@@ -2,6 +2,20 @@
 ## dementia_cp_08_compare.R
 ## All change-point methods on the same cohort file, in one run, with one comparison table at the end.
 ##
+## SETTINGS CARD. Set these in the R console before source(); this file itself is not meant to be edited. Defaults in brackets.
+##   1. What to analyse (choose for each disease before looking at change points)
+##        COHORT ("dementia"; "cvd"; "custom" with IN_CSV, OUTCOME, TIME, AGE_COL, DISEASE, AGE_MIN, AGE_MAX): the cohort file
+##        BIOMARKERS (sbp, bmi, ldlc, hdl, trig)       ADJUST (none): extra columns in every per-age model
+##   2. Method. The main analysis uses the values in brackets. With another value the run prints "method settings: NOT those of
+##      the main analysis" and the change.
+##        BIC_STRICT (rule 3; dementia 2.5)   penalty multiplier of line 3 and the supplement: a number, or "rule3"
+##        BIN_MIN_EVENTS (40)                 fewest cases in an age group
+##        MEASURED_ONLY (none)                keep only people whose value of these biomarkers was measured
+##   3. Running (no effect on the change points): N_CORES (all cores), RUN_ORIGINAL, RUN_SAME, ORIGINAL_LINES, TUNE_FILE
+##   4. Fixed: everything else, including lines 1 and 2 (the code of the paper's scripts) and the fine-tuning of line 3. The settings of
+##      dementia_cp_07_tune.R that this script does not use (METHOD, SEARCH, BIC_C, FT_EPS0, FT_DECAY, FT_STAGES, MAX_JUMPS) stop the
+##      run with a message; try them with dementia_cp_07_tune.R or dementia_cp_13_sensitivity.R.
+##
 ##   A. The paper's three lines as written in github.com/HowieRosier/Fused-Lasso (dementia/):
 ##        line 1  step2_group_lasso.R         group lasso, all biomarkers share the change points   (package gglasso)
 ##        line 2  step1_fused_lasso.R         fused lasso, each biomarker on its own                (package flam)
@@ -47,21 +61,60 @@
 ## RUN_ORIGINAL (TRUE), RUN_SAME (TRUE), ORIGINAL_LINES (1:3; e.g. c(1, 2) skips the slow line 3 of part A), TUNE_FILE ("~/dementia_cp_07_tune.R").
 ## Output: change-point ages only. No participant-level data and no counts of people are printed or saved.
 ## The table is also saved as ~/dementia_v9/compare_<date-time>.txt.
+## CVD cohort: COHORT <- "cvd" (kept for the R session; see dementia_cp_07_tune.R). Part A (the dementia paper's scripts) is not run;
+## part B uses the CVD file, and BIC_STRICT, when not set, is set by rule 3 from the per-age standard errors (as 07 and 13 do).
+## With rule 3, line 3 is also run at the second-tier multiplier (the same rule with at most 10% false alarm; decided 2026-12-01)
+## and listed below line 3 ("second tier"); dementia_cp_10_cox.R then adds it as one more set of change points.
+## Any other cohort (version 1.9): COHORT <- "custom" with IN_CSV and OUTCOME (and the optional settings of dementia_cp_07_tune.R 8.3:
+## TIME, AGE_COL, DISEASE, AGE_MIN, AGE_MAX, OUT_DIR). As for CVD: part A is not run, BIC_STRICT is set by rule 3, both tiers are run.
+## The ADJUST of this run is kept in CMP_RESULT, so that dementia_cp_10_cox.R can use the same covariates.
+## Version 2.0: the settings card at the top and its check (a run that is not the main analysis says so; settings of 07 that this script
+## does not use stop the run); rule 3 uses N_CORES.
 ## =============================================================================
 
-.c8 <- list(IN_CSV = if (exists("IN_CSV")) IN_CSV else "", ADJUST = if (exists("ADJUST")) as.character(ADJUST) else character(0),
+.c8 <- list(COH = tolower(if (exists("COHORT")) as.character(COHORT) else "dementia"),
+            IN_CSV = if (exists("IN_CSV")) IN_CSV else "", ADJUST = if (exists("ADJUST")) as.character(ADJUST) else character(0),
             MEASURED_ONLY = if (exists("MEASURED_ONLY")) as.character(MEASURED_ONLY) else character(0),
             BIOMARKERS = if (exists("BIOMARKERS")) as.character(BIOMARKERS) else character(0),
             BIN_MIN_EVENTS = if (exists("BIN_MIN_EVENTS")) as.numeric(BIN_MIN_EVENTS) else numeric(0),
-            BIC_STRICT = if (exists("BIC_STRICT")) as.numeric(BIC_STRICT) else 2.5, RUN_ORIGINAL = if (exists("RUN_ORIGINAL")) isTRUE(RUN_ORIGINAL) else TRUE,
+            BIC_STRICT = if (exists("BIC_STRICT")) BIC_STRICT else NULL, RUN_ORIGINAL = if (exists("RUN_ORIGINAL")) isTRUE(RUN_ORIGINAL) else TRUE,
             RUN_SAME = if (exists("RUN_SAME")) isTRUE(RUN_SAME) else TRUE,
-            ORIGINAL_LINES = if (exists("ORIGINAL_LINES")) as.integer(ORIGINAL_LINES) else 1:3, TUNE_FILE = path.expand(if (exists("TUNE_FILE")) TUNE_FILE else "~/dementia_cp_07_tune.R"))
+            ORIGINAL_LINES = if (exists("ORIGINAL_LINES")) as.integer(ORIGINAL_LINES) else 1:3, TUNE_FILE = path.expand(if (exists("TUNE_FILE")) TUNE_FILE else "~/dementia_cp_07_tune.R"),
+            N_CORES = if (exists("N_CORES")) as.integer(N_CORES) else max(1L, parallel::detectCores()))
+## settings of 07 that this script does not use: stop, so that nobody thinks they were applied (settings card, group 4)
+.c8$only07 <- intersect(c("METHOD", "SEARCH", "BIC_C", "FT_EPS0", "FT_DECAY", "FT_STAGES", "MAX_JUMPS"), ls(envir = globalenv()))
+if (length(.c8$only07)) stop(sprintf(paste0("%s: setting(s) of dementia_cp_07_tune.R that this script does not use (its multiplier is BIC_STRICT; line 3 ",
+                                            "runs as in the main analysis). Remove them with rm(%s); to try them, use dementia_cp_07_tune.R or ",
+                                            "dementia_cp_13_sensitivity.R."), paste(.c8$only07, collapse = ", "), paste(.c8$only07, collapse = ", ")), call. = FALSE)
 suppressWarnings(rm(list = intersect(c("ADJUST", "MEASURED_ONLY", "BIC_STRICT", "RUN_ORIGINAL", "RUN_SAME", "ORIGINAL_LINES", "BIOMARKERS", "BIN_MIN_EVENTS"),
                                      ls(envir = globalenv())), envir = globalenv()))
+if (!.c8$COH %in% c("dementia", "cvd", "custom")) stop("COHORT must be \"dementia\", \"cvd\" or \"custom\".", call. = FALSE)
+.c8$dir <- if (.c8$COH == "cvd") "~/cvd_v9" else "~/dementia_v9"
+.c8$glob <- if (.c8$COH == "cvd") "cvd_v9_analysis_*.csv" else "dementia_v9_analysis_*.csv"
+if (.c8$COH == "custom") {          # the cohort settings, read by the function of dementia_cp_07_tune.R 8.3
+  if (!file.exists(.c8$TUNE_FILE)) stop("dementia_cp_07_tune.R was not found at ", .c8$TUNE_FILE, call. = FALSE)
+  .c8$E <- new.env(parent = globalenv())
+  for (e in parse(.c8$TUNE_FILE)) if (is.call(e) && is.name(e[[1]]) && as.character(e[[1]]) %in% c("<-", "=") && identical(e[[2]], as.name("cust_spec"))) eval(e, .c8$E)
+  if (!exists("cust_spec", envir = .c8$E, inherits = FALSE)) stop("dementia_cp_07_tune.R is older than version 8.3: COHORT = \"custom\" needs 8.3.", call. = FALSE)
+  .c8$cs <- .c8$E$cust_spec(); .c8$dir <- .c8$cs$dir; .c8$glob <- NA_character_; .c8$E <- NULL
+}
+.c8$RULE3 <- identical(.c8$BIC_STRICT, "rule3") || (is.null(.c8$BIC_STRICT) && .c8$COH != "dementia")   # set by rule 3 once the estimates exist
+.c8$BIC_STRICT <- if (.c8$RULE3 || is.null(.c8$BIC_STRICT)) 2.5 else as.numeric(.c8$BIC_STRICT)
+if (!.c8$RULE3 && (length(.c8$BIC_STRICT) != 1 || !is.finite(.c8$BIC_STRICT) || .c8$BIC_STRICT <= 0)) stop("BIC_STRICT must be a positive number or \"rule3\".", call. = FALSE)
+## settings card, group 2: is this run the main analysis?
+.c8$not_main <- c(
+  if (.c8$COH != "dementia" && !.c8$RULE3) sprintf("BIC_STRICT %g (main: rule 3)", .c8$BIC_STRICT),
+  if (.c8$COH == "dementia" && (.c8$RULE3 || !isTRUE(all.equal(.c8$BIC_STRICT, 2.5))))
+    sprintf("BIC_STRICT %s (main: 2.5)", if (.c8$RULE3) "rule 3" else format(.c8$BIC_STRICT)),
+  if (length(.c8$BIN_MIN_EVENTS) && !isTRUE(all.equal(.c8$BIN_MIN_EVENTS, 40))) sprintf("BIN_MIN_EVENTS %g (main: 40)", .c8$BIN_MIN_EVENTS),
+  if (length(.c8$MEASURED_ONLY)) sprintf("MEASURED_ONLY %s (main: none)", paste(.c8$MEASURED_ONLY, collapse = ", ")))
+.c8$A_OFF <- .c8$COH != "dementia" && .c8$RUN_ORIGINAL; if (.c8$COH != "dementia") .c8$RUN_ORIGINAL <- FALSE   # part A is the dementia paper's code
 .c8$t0 <- Sys.time(); options(width = 170)
 if (!file.exists(.c8$TUNE_FILE)) stop("dementia_cp_07_tune.R (version 7.1 or later) was not found at ", .c8$TUNE_FILE, call. = FALSE)
 if (!any(grepl('SCRIPT_VERSION <- "(7\\.[1-9]|[89]|[1-9][0-9])', readLines(.c8$TUNE_FILE, warn = FALSE))))
   stop("dementia_cp_07_tune.R is older than version 7.1: upload the 7.1 file first (its METHOD = \"paper\" branch is needed here).", call. = FALSE)
+if (.c8$RULE3 && !any(grepl('SCRIPT_VERSION <- "(8\\.[2-9]|9|[1-9][0-9])', readLines(.c8$TUNE_FILE, warn = FALSE))))
+  stop("dementia_cp_07_tune.R is older than version 8.2: upload the 8.2 file first (rule 3 with the second tier is needed here).", call. = FALSE)
 for (p in c("dplyr", "tidyr", "purrr", "tibble", "broom", "sparsegl")) if (!requireNamespace(p, quietly = TRUE)) utils::install.packages(p, quiet = TRUE)
 suppressPackageStartupMessages({ library(dplyr); library(tidyr); library(purrr); library(tibble); library(broom); library(sparsegl) })
 hdr8 <- function(x) cat("\n==================== ", x, " ====================\n", sep = "")
@@ -70,7 +123,7 @@ fmt_bm <- function(lst, nm) { has <- vapply(lst, length, integer(1)) > 0
 N_HIDDEN_WARN <- 0L
 hide_weight_warning <- function(expr) withCallingHandlers(expr, warning = function(w) {
   if (grepl("non-integer #successes", conditionMessage(w), fixed = TRUE)) { N_HIDDEN_WARN <<- N_HIDDEN_WARN + 1L; invokeRestart("muffleWarning") } })
-CMP_RESULT <- list(original = list(), same = list())
+CMP_RESULT <- list(original = list(), same = list(), not_main = .c8$not_main)
 ## Install a package if it is missing. Tried in this order: CRAN; the package's last source file in the CRAN archive (for packages
 ## that CRAN has archived); the read-only GitHub mirror of CRAN (github.com/cran/<package>). Only public package code is fetched.
 get_pkg <- function(pkg, archive_url = NULL, github = NULL, needs = character(0)) {
@@ -92,12 +145,18 @@ get_pkg <- function(pkg, archive_url = NULL, github = NULL, needs = character(0)
 }
 
 ## ---- cohort file (the same file and the same row rules as scripts 03 and 07) ---------------------------------------
-.c8$loc <- if (nzchar(.c8$IN_CSV)) path.expand(.c8$IN_CSV) else sort(Sys.glob(path.expand("~/dementia_v9/dementia_v9_analysis_*.csv")), decreasing = TRUE)[1]
-if (is.na(.c8$loc) || !file.exists(.c8$loc)) stop("Cohort file not found. Run dementia_cp_02_v9_cohort.R first, or set IN_CSV.", call. = FALSE)
+.c8$loc <- if (nzchar(.c8$IN_CSV)) path.expand(.c8$IN_CSV) else sort(Sys.glob(path.expand(file.path(.c8$dir, .c8$glob))), decreasing = TRUE)[1]
+if (is.na(.c8$loc) || !file.exists(.c8$loc)) stop(if (.c8$COH == "custom") sprintf("Cohort file not found: %s", .c8$loc) else
+  sprintf("Cohort file not found. Run %s first, or set IN_CSV.", if (.c8$COH == "cvd") "cvd_cp_02_v9_cohort.R" else "dementia_cp_02_v9_cohort.R"), call. = FALSE)
 hdr8("Settings")
-cat(sprintf("  script: dementia_cp_08_compare.R, version 1.6 (2026-11-20) | cohort file: %s\n", basename(.c8$loc)))
+cat(sprintf("  script: dementia_cp_08_compare.R, version 2.0 (2026-12-04) | cohort file: %s%s\n", basename(.c8$loc),
+            if (.c8$COH == "custom") sprintf(" | outcome %s (%s), ages %d-%d", .c8$cs$out, .c8$cs$label, .c8$cs$age_min, .c8$cs$age_max) else ""))
+cat(sprintf("  method settings: %s\n", if (length(.c8$not_main)) paste0("NOT those of the main analysis (a sensitivity run): ", paste(.c8$not_main, collapse = "; "))
+            else "those of the main analysis"))
 cat(sprintf("  part A (the paper's scripts as written): %s | part B (same estimates for every method): %s\n", if (.c8$RUN_ORIGINAL) "yes" else "no", if (.c8$RUN_SAME) "yes" else "no"))
 if (length(.c8$ADJUST) || length(.c8$MEASURED_ONLY)) cat("  ADJUST / MEASURED_ONLY apply to part B only; the paper's scripts have no such option and are run as written.\n")
+if (.c8$COH != "dementia") cat(sprintf("  cohort %s: part A (the dementia paper's scripts) is not run%s; BIC_STRICT %s\n", .c8$COH, if (.c8$A_OFF) " (RUN_ORIGINAL ignored)" else "",
+                                       if (.c8$RULE3) "by rule 3 (set when the per-age estimates exist)" else format(.c8$BIC_STRICT)))
 
 ## =====================================================================================================================
 ## PART A: the paper's scripts as written
@@ -412,6 +471,7 @@ cat("Done.\n\n")
     invisible(utils::capture.output(source(.c8$TUNE_FILE, local = FALSE)))
     list(cps = CP, level_jump = if (isTRUE(TUNE_RESULT$level_only) && length(TUNE_RESULT$cps)) TUNE_RESULT$age_keep[2] else NA)
   }, error = function(e) list(error = conditionMessage(e)))
+  suppressWarnings(rm(list = intersect(c("METHOD", "LABEL", "N_BOOT"), ls(envir = globalenv())), envir = globalenv()))   # set above for 07, also when it failed
 }
 
 ## =====================================================================================================================
@@ -780,15 +840,22 @@ cmp_all <- function(Y, SE, ages, bic_std = 1, bic_strict = 2.5, which = c("line1
 if (.c8$RUN_SAME) {
   hdr8("Part B: every method on the same per-age estimates")
   .c8$ok <- tryCatch({
-    IN_CSV <- .c8$loc; LABEL <- "compare: estimates"; N_BOOT <- 0; NULL_SIMS <- 0; BIC_C <- .c8$BIC_STRICT
+    IN_CSV <- .c8$loc; LABEL <- "compare: estimates"; N_BOOT <- 0; NULL_SIMS <- 0; BIC_C <- .c8$BIC_STRICT; SEARCH <- "exact"
     if (length(.c8$ADJUST)) ADJUST <- .c8$ADJUST
     if (length(.c8$MEASURED_ONLY)) MEASURED_ONLY <- .c8$MEASURED_ONLY
     if (length(.c8$BIOMARKERS)) BIOMARKERS <- .c8$BIOMARKERS
     if (length(.c8$BIN_MIN_EVENTS)) BIN_MIN_EVENTS <- .c8$BIN_MIN_EVENTS
     .c8$out07 <- utils::capture.output(source(.c8$TUNE_FILE, local = FALSE)); TRUE
-  }, error = function(e) { cat("  the per-age estimates could not be made:", conditionMessage(e), "\n"); FALSE })
+  }, error = function(e) { cat("  the per-age estimates could not be made:", conditionMessage(e), "\n"); CMP_RESULT$error <<- conditionMessage(e); FALSE })
+  suppressWarnings(rm(list = intersect(c("LABEL", "N_BOOT", "NULL_SIMS", "BIC_C", "SEARCH", "ADJUST", "MEASURED_ONLY", "BIOMARKERS", "BIN_MIN_EVENTS"),
+                                       ls(envir = globalenv())), envir = globalenv()))   # set above for 07, also when it failed
+  if (.c8$ok && .c8$RULE3) .c8$ok <- tryCatch({
+    .c8$rule3 <- rule3_bic(TUNE_RESULT$SE, cores = .c8$N_CORES, cache_dir = .c8$dir); .c8$BIC_STRICT <- .c8$rule3$bic; TRUE
+  }, error = function(e) { cat("  rule 3 could not be run:", conditionMessage(e), "\n"); CMP_RESULT$error <<- paste("rule 3:", conditionMessage(e)); FALSE })
   if (.c8$ok) {
     cat(paste(grep("^  (input:|METHOD|only people|every per-age model|per-age estimates:)", .c8$out07, value = TRUE), collapse = "\n"), "\n")
+    if (.c8$RULE3) cat(sprintf("  BIC_STRICT: %s\n", rule3_txt(.c8$rule3)))
+    if (.c8$RULE3) cat(sprintf("  second tier: %s\n", rule3_txt2(.c8$rule3)))
     .c8$bm <- colnames(TUNE_RESULT$Y)
     CMP_RESULT$same <- cmp_all(TUNE_RESULT$Y, TUNE_RESULT$SE, TUNE_RESULT$age_keep, 1, .c8$BIC_STRICT)
     CMP_RESULT$same_exact07 <- lapply(seq_along(.c8$bm), function(k) TUNE_RESULT$cps[abs(TUNE_RESULT$jumps[, k]) > 1e-8])
@@ -798,6 +865,11 @@ if (.c8$RUN_SAME) {
            every_age = lapply(ga2_search(Yb, 1 / Sb^2, sched, log(length(Yb))), function(q) ag[q])) }, error = function(e) list(error = conditionMessage(e)))
     CMP_RESULT$line3ft <- tryCatch({ r <- c8_ft(TUNE_RESULT$Y, TUNE_RESULT$SE, age_cost = .c8$BIC_STRICT - 1, jump_cost = 1)
       r$per <- lapply(r$cuts, function(q) TUNE_RESULT$age_keep[q]); r$ages <- TUNE_RESULT$age_keep; r }, error = function(e) list(error = conditionMessage(e)))
+    ## second tier: line 3 at the multiplier of rule 3 with at most 10% false alarm (only when it differs from the main one)
+    if (.c8$RULE3 && !isTRUE(all.equal(.c8$rule3$bic2, .c8$BIC_STRICT)))
+      CMP_RESULT$line3ft2 <- tryCatch({ r <- c8_ft(TUNE_RESULT$Y, TUNE_RESULT$SE, age_cost = .c8$rule3$bic2 - 1, jump_cost = 1)
+        r$per <- lapply(r$cuts, function(q) TUNE_RESULT$age_keep[q]); r$ages <- TUNE_RESULT$age_keep; r$bic <- .c8$rule3$bic2; r$fa <- .c8$rule3$fa2; r },
+        error = function(e) list(error = conditionMessage(e)))
     ## lines 1 and 2 with the same fine-tuning; log(n) is that of the whole table in every line, so the three criteria are on one scale
     ## the paper's standard baselines on the same per-age estimates (their change-point code unchanged)
     CMP_RESULT$std1 <- tryCatch({ if (!get_pkg("gglasso", github = "cran/gglasso")) stop("package gglasso could not be installed (tried CRAN and github.com/cran/gglasso)")
@@ -811,7 +883,10 @@ if (.c8$RUN_SAME) {
     CMP_RESULT$line2ft <- tryCatch({ Yb <- TUNE_RESULT$Y; Sb <- TUNE_RESULT$SE
       list(per = lapply(seq_len(ncol(Yb)), function(k) TUNE_RESULT$age_keep[c8_ft(Yb[, k, drop = FALSE], Sb[, k, drop = FALSE], age_cost = 0, jump_cost = .c8$BIC_STRICT,
                                                                                       alphas = 1, logn = log(length(Yb)))$cuts[[1]]])) }, error = function(e) list(error = conditionMessage(e)))
-    CMP_RESULT$biomarkers <- .c8$bm
+    CMP_RESULT$biomarkers <- .c8$bm; CMP_RESULT$bic_strict <- .c8$BIC_STRICT; CMP_RESULT$cohort <- .c8$COH; CMP_RESULT$file <- .c8$loc
+    CMP_RESULT$outcome <- TUNE_RESULT$outcome; CMP_RESULT$label <- TUNE_RESULT$label; CMP_RESULT$adjust <- .c8$ADJUST
+    CMP_RESULT$n <- TUNE_RESULT$n_all; CMP_RESULT$cases <- TUNE_RESULT$ev_all
+    if (.c8$RULE3) CMP_RESULT$rule3 <- .c8$rule3
   }
 }
 IN_CSV <- .c8$loc
@@ -821,7 +896,7 @@ IN_CSV <- .c8$loc
 ## =====================================================================================================================
 .c8$txt <- utils::capture.output({
   hdr8("Comparison: change points found by each method")
-  cat(sprintf("  cohort file: %s\n", basename(.c8$loc)))
+  cat(sprintf("  cohort file: %s%s\n", basename(.c8$loc), if (.c8$COH != "dementia") sprintf(" | BIC_STRICT %g%s", .c8$BIC_STRICT, if (.c8$RULE3) " (rule 3)" else "") else ""))
   if (.c8$RUN_ORIGINAL) {
     cat("\n  A. The paper's three scripts as written, each with its own per-age estimates (kernel windows, 60% sample for lines 1 and 2, no adjustment)\n")
     o <- CMP_RESULT$original; show <- function(x, f) if (!is.null(x$error)) { if (startsWith(x$error, "skipped")) "skipped" else paste("could not be run:", x$error) } else f(x)
@@ -846,9 +921,15 @@ IN_CSV <- .c8$loc
     cat(sprintf("     %-56s %s\n", "line 1  overall: group lasso, standard (step2)", shw(s1, TRUE)))
     cat(sprintf("     %-56s %s\n", "line 2  each on its own: fused lasso, standard (step1)", shw(s2)))
     cat(sprintf("     %-56s %s\n", "line 3  combined: sparse group lasso, fine-tuned", shw(f3)))
+    if (.c8$RULE3) { t2 <- CMP_RESULT$line3ft2
+      cat(sprintf("     %-56s %s\n", if (is.null(t2)) "line 3  second tier (at most 10% false alarm)" else
+                    if (!is.null(t2$error)) "line 3  second tier" else sprintf("line 3  second tier: x%g (false alarm %.1f%%)", t2$bic, 100 * t2$fa),
+                  if (is.null(t2)) sprintf("the same multiplier as the main result (%g): as above", .c8$BIC_STRICT) else shw(t2))) }
     cat("     lines 1 and 2 run the change-point code of step2 / step1 unchanged; only their per-age estimates are the ones line 3 uses.\n")
-    cat("     line 1 penalizes the starting level, so it tends to put a change near the youngest ages even when nothing changes (in simulations\n")
-    cat("     with no change at all, mostly at 48-50); line 2 picks its penalty by cross-validation and reports about 10 jumps when nothing changes.\n")
+    if (.c8$COH == "dementia") {
+      cat("     line 1 penalizes the starting level, so it tends to put a change near the youngest ages even when nothing changes (in simulations\n")
+      cat("     with no change at all, mostly at 48-50); line 2 picks its penalty by cross-validation and reports about 10 jumps when nothing changes.\n")
+    } else cat("     line 1 penalizes the starting level, so it tends to put a change near the youngest ages even when nothing changes; line 2 picks its\n     penalty by cross-validation, which tends to report many jumps (both seen in simulations of the dementia cohort).\n")
     if (is.null(f3$error)) {
       cat("\n     line 3 stage by stage (stage 0 = the plain sparse group lasso; later stages re-weighted, eps halved each time):\n")
       for (l in f3$log) cat(sprintf("       stage %d %-11s alpha %-5s criterion %7.1f | %s\n", l$stage, if (l$stage == 0) "" else sprintf("(eps %g)", l$eps),
@@ -869,7 +950,7 @@ IN_CSV <- .c8$loc
   }
 })
 cat(paste(.c8$txt, collapse = "\n"), "\n")
-.c8$out_dir <- path.expand("~/dementia_v9"); dir.create(.c8$out_dir, showWarnings = FALSE)
+.c8$out_dir <- path.expand(.c8$dir); dir.create(.c8$out_dir, showWarnings = FALSE, recursive = TRUE)
 .c8$f <- file.path(.c8$out_dir, sprintf("compare_%s.txt", format(Sys.time(), "%Y%m%d-%H%M")))
 writeLines(c(sprintf("dementia_cp_08_compare.R, run %s", format(Sys.time(), "%Y-%m-%d %H:%M")), .c8$txt), .c8$f)
 cat(sprintf("\n  saved: %s  (change-point ages only)\n", sub(path.expand("~"), "~", .c8$f, fixed = TRUE)))
