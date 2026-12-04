@@ -40,7 +40,7 @@
 ##       age, so it can miss a staircase in which one biomarker jumps on its own;
 ##     - the penalty multiplier BIC_C was set from simulations with no true change (see FIXED_BIC_C_EXACT below);
 ##     - stability is checked on random halves of the cohort (N_BOOT resamples), not on bootstrap samples.
-## METHOD <- "paper": exactly the method of dementia_cp_03_sgl_v9.R (repo dementia/step3).
+## METHOD <- "paper": exactly the method of dementia_cp_03_sgl_v9.R (repo archive/dementia_paper_2026-05/step3_sparse_group_lasso.R).
 ## Two robustness checks (both use columns already in the cohort file; nothing is re-extracted):
 ##     ADJUST <- c("sex_at_birth", "anti", "imp_hdl")   extra columns added to every per-age model (not searched for change points).
 ##         imp_<lab> = 1 marks a lab value that was missing and filled in; "anti" = on blood-pressure drugs at baseline.

@@ -1,7 +1,7 @@
 # CVD change points on All of Us v9
 
-The CVD analysis uses the change-point scripts of the dementia analysis in [`../dementia_v9/`](../dementia_v9/),
-run with `COHORT <- "cvd"`. This folder adds the CVD cohort. The outcome is the first acute myocardial infarction
+The CVD analysis uses the change-point scripts in [`../change_points/`](../change_points/), run with
+`COHORT <- "cvd"`. This folder adds the CVD cohort. The outcome is the first acute myocardial infarction
 (MI) or stroke after baseline, on the All of Us Controlled Tier v9 data (C2025Q4R6). The scripts run in R inside
 the Researcher Workbench. This folder holds code only; participant-level data stay in the Workbench.
 
@@ -23,8 +23,8 @@ The header of the script lists every rule.
 
 ## Change points
 
-The method is the one described in [`../dementia_v9/README.md`](../dementia_v9/README.md), line 3 (the fine-tuned
-sparse group lasso) being the main method.
+The method is the one described in [`../change_points/README.md`](../change_points/README.md), line 3 (the
+fine-tuned sparse group lasso) being the main method.
 
 - Main biomarkers: SBP, BMI, LDL cholesterol, HDL cholesterol, triglycerides. Secondary biomarkers: SBP, BMI, HDL
   cholesterol, total cholesterol, creatinine. Per-age models adjust for sex at birth, antihypertensive and statin
@@ -37,7 +37,7 @@ sparse group lasso) being the main method.
 
 ## How to run
 
-Copy `cvd_cp_02_v9_cohort.R` and the scripts of `../dementia_v9/` to the home folder of an R app in the Workbench.
+Copy `cvd_cp_02_v9_cohort.R` and the five scripts of `../change_points/` to the home folder of an R app in the Workbench.
 The cohort script finds the dataset and the billing project from the workspace.
 
 ```r
