@@ -36,6 +36,13 @@
 ##
 ## Every run is appended to ~/dementia_v9/tune_log.csv: settings, change points, bootstrap stability.
 ## That file is the record of what was tried. Output is model-level only (coefficients, change points).
+## CVD cohort (cvd_cp_02_v9_cohort.R): COHORT <- "cvd" (kept for the R session, like IN_CSV). Outcome column CVD, ages 30-79
+##     (AGE_MIN <- 40 or similar for another youngest age; also kept), files in ~/cvd_v9/. With SEARCH = "ft" and no BIC_C set,
+##     the penalty multiplier is set by rule 3 (BIC_C <- "rule3" asks for it on any cohort): the smallest multiplier on the grid
+##     1.5, 2, 2.5, 3, ... with which line 3 reports a change point in at most 5% of 500 data sets with no change (estimate = SE x noise),
+##     plus the midpoint below it; the result is kept in <cohort folder>/rule3_cache.csv for the same estimates.
+##     Two tiers (decided 2026-12-01): the main result keeps at most 5%; a second tier uses the same rule with at most 10% and is
+##     printed after the main result ("Second tier"), with its multiplier and false-alarm rate.
 ## =============================================================================
 
 .opt <- function(name, default) if (exists(name, envir = globalenv(), inherits = FALSE)) get(name, envir = globalenv()) else default
@@ -43,6 +50,17 @@
                  "ADAPT_INIT", "MAX_STAGES", "DF_CAP", "MIN_EVENTS", "H_MAX", "BIN_MIN_EVENTS", "BIC_C", "GAMMA", "ALPHA_STEP", "RESAMPLE", "REFIT", "SHAPE",
                  "PRINT_PERAGE", "KEEP_SETTINGS", "SEARCH", "MAX_JUMPS", "NULL_SIMS", "ADJUST", "MEASURED_ONLY",
                  "FT_EPS0", "FT_DECAY", "FT_STAGES")
+
+## ---- cohort: "dementia" (default) or "cvd"; COHORT and AGE_MIN stay set for the R session, like IN_CSV -----------------
+.COH <- tolower(as.character(.opt("COHORT", "dementia")))
+if (!.COH %in% c("dementia", "cvd")) stop("COHORT must be \"dementia\" or \"cvd\".", call. = FALSE)
+COH <- list(dementia = list(out = "Dementia", label = "dementia", dir = "~/dementia_v9", glob = "dementia_v9_analysis_*.csv",
+                            script = "dementia_cp_02_v9_cohort.R", age_min = 45L),
+            cvd      = list(out = "CVD", label = "CVD", dir = "~/cvd_v9", glob = "cvd_v9_analysis_*.csv",
+                            script = "cvd_cp_02_v9_cohort.R", age_min = 30L))[[.COH]]
+COH$age_min <- as.integer(.opt("AGE_MIN", COH$age_min))   # youngest age at baseline used; the oldest is 79
+if (!is.finite(COH$age_min) || COH$age_min < 18 || COH$age_min > 70) stop("AGE_MIN must be an age between 18 and 70.", call. = FALSE)
+COH$note <- if (.COH != "dementia" || COH$age_min != 45L) sprintf(" | cohort %s, ages %d-79", .COH, COH$age_min) else ""
 
 ## ---- Settings (shown with their defaults) ----------------------------------------------
 IN_FILE <- .opt("IN_CSV", "")            # IN_CSV: "" = newest ~/dementia_v9/dementia_v9_analysis_*.csv (from dementia_cp_02_v9_cohort.R)
@@ -65,6 +83,7 @@ FIXED_BIC_C_EXACT <- 2.5
 .search <- match.arg(as.character(.opt("SEARCH", if (cfg$METHOD == "paper") "sgl" else "exact")), c("exact", "sgl", "ft"))
 if (cfg$METHOD == "paper" && .search %in% c("exact", "ft")) { suppressWarnings(rm(list = intersect("SEARCH", ls(envir = globalenv())), envir = globalenv()))
   stop("METHOD = \"paper\" has its own search; SEARCH = \"exact\" and \"ft\" belong to METHOD = \"fixed\".", call. = FALSE) }
+.bic_in <- .opt("BIC_C", NULL)
 .pre <- if (cfg$METHOD == "paper")
   list(AGE_EST = "kernel", WEIGHT = "sd", BASE_PEN = TRUE,  STANDARDIZE = TRUE,  CRIT = "logmse", ADAPT_INIT = "sgl",   MAX_STAGES = 5, RESAMPLE = "boot", REFIT = FALSE, BIC_C = 1) else
   list(AGE_EST = "bins",   WEIGHT = "se", BASE_PEN = FALSE, STANDARDIZE = FALSE, CRIT = "known",  ADAPT_INIT = "ridge", MAX_STAGES = 1, RESAMPLE = "half", REFIT = TRUE,
@@ -96,10 +115,13 @@ cfg$MIN_EVENTS     <- as.numeric(.opt("MIN_EVENTS", 100))                       
 cfg$H_MAX          <- as.numeric(.opt("H_MAX", 10))                                    # kernel: largest bandwidth
 cfg$BIN_MIN_EVENTS <- as.numeric(.opt("BIN_MIN_EVENTS", 40))                           # bins: neighbouring ages are merged until this many cases
 cfg$REFIT          <- isTRUE(.opt("REFIT", .pre$REFIT))                                # judge each candidate set of jumps after refitting it without shrinkage
-cfg$BIC_C          <- as.numeric(.opt("BIC_C", .pre$BIC_C))                            # multiplier on the BIC penalty (smaller = more change points)
+cfg$RULE3          <- identical(.bic_in, "rule3") || (is.null(.bic_in) && .COH != "dementia" && .search == "ft")   # multiplier set by rule 3 (see the header)
+cfg$BIC_C          <- if (cfg$RULE3) .pre$BIC_C else as.numeric(.opt("BIC_C", .pre$BIC_C))   # multiplier on the BIC penalty (smaller = more change points)
 cfg$GAMMA          <- as.numeric(.opt("GAMMA", 1))                                     # adaptive-weight exponent
 cfg$ALPHA_STEP     <- as.numeric(.opt("ALPHA_STEP", 0.05))                             # grid step for the lasso / group-lasso mix
 KEEP <- isTRUE(.opt("KEEP_SETTINGS", FALSE))
+if (cfg$RULE3 && cfg$SEARCH != "ft") stop("BIC_C = \"rule3\" sets the multiplier of line 3: it needs SEARCH = \"ft\".", call. = FALSE)
+cfg$AGE_MIN        <- COH$age_min
 if (cfg$CRIT == "known" && cfg$WEIGHT != "se") stop("CRIT = \"known\" needs WEIGHT = \"se\".", call. = FALSE)
 if (cfg$REFIT && (cfg$CRIT != "known" || cfg$BASE_PEN)) stop("REFIT = TRUE needs CRIT = \"known\" and BASE_PEN = FALSE.", call. = FALSE)
 if (cfg$SHAPE == "slope" && cfg$BASE_PEN) stop("SHAPE = \"slope\" needs BASE_PEN = FALSE (use METHOD = \"fixed\").", call. = FALSE)
@@ -107,7 +129,7 @@ if (cfg$ADAPT_INIT == "ridge") cfg$MAX_STAGES <- max(1L, cfg$MAX_STAGES)
 if (cfg$SEARCH %in% c("exact", "ft") && (cfg$AGE_EST != "bins" || cfg$WEIGHT != "se" || cfg$BASE_PEN || cfg$CRIT != "known"))
   stop("SEARCH = \"exact\" or \"ft\" needs AGE_EST = \"bins\", WEIGHT = \"se\", BASE_PEN = FALSE and CRIT = \"known\" (the METHOD = \"fixed\" defaults).", call. = FALSE)
 
-SCRIPT_VERSION <- "8 (2026-11-20)"
+SCRIPT_VERSION <- "8.2 (2026-12-01)"
 t0 <- Sys.time()
 options(width = 170)
 for (p in c("dplyr", "tidyr", "purrr", "tibble", "broom", "sparsegl")) {
@@ -121,16 +143,18 @@ biomarkers <- cfg$BIOMARKERS; K <- length(biomarkers)
 
 ## ---- data ---------------------------------------------------------------------------------
 loc <- if (nzchar(IN_FILE)) path.expand(IN_FILE) else {
-  f <- sort(Sys.glob(path.expand("~/dementia_v9/dementia_v9_analysis_*.csv")), decreasing = TRUE); if (length(f)) f[1] else ""
+  f <- sort(Sys.glob(path.expand(file.path(COH$dir, COH$glob))), decreasing = TRUE); if (length(f)) f[1] else ""
 }
-if (!nzchar(loc) || !file.exists(loc)) stop("Cohort file not found: run dementia_cp_02_v9_cohort.R first, or set IN_CSV.", call. = FALSE)
+if (!nzchar(loc) || !file.exists(loc)) stop(sprintf("Cohort file not found: run %s first, or set IN_CSV.", COH$script), call. = FALSE)
 raw <- utils::read.csv(loc)
-if (any(cfg$ADJUST %in% c(biomarkers, "Dementia", "age"))) stop("ADJUST must not repeat a biomarker, Dementia or age.", call. = FALSE)
+if (any(cfg$ADJUST %in% c(biomarkers, "Dementia", COH$out, "age"))) stop(sprintf("ADJUST must not repeat a biomarker, %s or age.", COH$out), call. = FALSE)
 if (length(setdiff(cfg$MEASURED_ONLY, biomarkers))) stop("MEASURED_ONLY must name biomarkers of this run.", call. = FALSE)
 flag_cols <- if (length(cfg$MEASURED_ONLY)) paste0("imp_", cfg$MEASURED_ONLY) else character(0)
-miss <- setdiff(c("Dementia", "age", "time2", biomarkers, cfg$ADJUST, flag_cols), names(raw))
-if (length(miss)) stop("The cohort file has no column(s): ", paste(miss, collapse = ", "), call. = FALSE)
-raw <- raw %>% filter(is.finite(time2), time2 > 0, is.finite(age), age >= 45, age < 80)
+miss <- setdiff(c(COH$out, "age", "time2", biomarkers, cfg$ADJUST, flag_cols), names(raw))
+if (length(miss)) stop("The cohort file has no column(s): ", paste(miss, collapse = ", "), if (COH$out %in% miss)
+  sprintf(" (COHORT = \"%s\": is IN_CSV the file of this cohort? IN_CSV <- \"\" uses the newest %s)", .COH, file.path(COH$dir, COH$glob)) else "", call. = FALSE)
+if (COH$out != "Dementia") raw$Dementia <- raw[[COH$out]]   # inside this script the outcome column is called Dementia
+raw <- raw %>% filter(is.finite(time2), time2 > 0, is.finite(age), age >= cfg$AGE_MIN, age < 80)
 if (all(c("ldlc", "trig") %in% names(raw))) raw <- raw %>% filter(ldlc < 400, trig < 700)
 raw <- raw[stats::complete.cases(raw[, biomarkers, drop = FALSE]), unique(c("Dementia", "age", biomarkers, cfg$ADJUST, flag_cols))]
 N_MAIN <- nrow(raw); EV_MAIN <- sum(raw$Dementia)
@@ -171,10 +195,11 @@ fit_kernel <- function(df, a_g) {   # as in the paper's code
   out$estimate <- co[i, "Estimate"]; out$se <- co[i, "Std. Error"]; out
 }
 make_bins <- function(df) {         # one-year age groups; neighbours are merged until each has BIN_MIN_EVENTS cases
-  ev <- vapply(45:79, function(a) sum(df$Dementia[floor(df$age) == a]), numeric(1))
+  amin <- if (is.null(cfg$AGE_MIN)) 45L else as.integer(cfg$AGE_MIN)
+  ev <- vapply(amin:79, function(a) sum(df$Dementia[floor(df$age) == a]), numeric(1))
   bins <- list(); cur <- integer(0); cum <- 0
   for (i in seq_along(ev)) {
-    cur <- c(cur, 44L + i); cum <- cum + ev[i]
+    cur <- c(cur, (amin - 1L) + i); cum <- cum + ev[i]
     if (cum >= cfg$BIN_MIN_EVENTS) { bins[[length(bins) + 1]] <- cur; cur <- integer(0); cum <- 0 }
   }
   if (length(cur)) { if (length(bins)) bins[[length(bins)]] <- c(bins[[length(bins)]], cur) else bins[[1]] <- cur }
@@ -191,7 +216,7 @@ fit_bin <- function(df, a_floor, bn) {
   out$estimate <- co[i, "Estimate"]; out$se <- co[i, "Std. Error"]; out
 }
 step1 <- function(d, bins) {
-  if (cfg$AGE_EST == "kernel") return(map_dfr(45:79, ~ fit_kernel(d, .x)))
+  if (cfg$AGE_EST == "kernel") return(map_dfr((if (is.null(cfg$AGE_MIN)) 45L else as.integer(cfg$AGE_MIN)):79, ~ fit_kernel(d, .x)))
   a_floor <- floor(d$age); map_dfr(bins, ~ fit_bin(d, a_floor, .x))
 }
 
@@ -267,6 +292,74 @@ ft_line3 <- function(Y, SE, age_cost = 1.5, jump_cost = 1, eps0 = 1, decay = 0.5
     prev <- cur$S; if (same >= 1 && s >= 2) break
   }
   list(cuts = to_cuts(cur$S), crit = cur$v, misfit = rss_refit(cur$S), n_ages = length(unique(jm[cur$S])), n_jumps = length(cur$S), log = log)
+}
+## rule 3 (as dementia_cp_12_panel.R / dementia_cp_13_sensitivity.R): the multiplier of line 3 = the smallest on the grid with which
+## line 3 reports at least one change point in at most 5% of data sets with no change (estimate = SE x noise), and the midpoint
+## below it. Same seeds and settings as script 13, so the scripts agree. A result is kept in <folder>/rule3_cache.csv, keyed by the
+## standard errors and the settings, and reused when the same estimates come again.
+## Second tier: the same rule with at most 10% (fa_max2): the smallest grid value at or under 10% and the midpoint below it. The
+## first tier is computed exactly as before (same key, same values); the second tier only adds that midpoint when it is new.
+RULE3 <- list(grid = c(1.5, 2, 2.5, 3, 3.5, 4, 5, 6), fa_max = 0.05, fa_max2 = 0.10, sims = 500L, seed = 20261121L)
+rule3_bic <- function(SE, sims = RULE3$sims, cores = 1L, cache_dir = NULL, eps0 = 1, decay = 0.5, max_stage = 6, ft = ft_line3) {
+  key <- paste(c("rule3 v1", sims, RULE3$seed, RULE3$fa_max, RULE3$grid, eps0, decay, max_stage, dim(SE),
+                 formatC(as.numeric(SE), format = "e", digits = 6)), collapse = ";")
+  kf <- tempfile(); writeLines(key, kf); h <- unname(tools::md5sum(kf)); unlink(kf)
+  cf <- if (is.null(cache_dir)) "" else file.path(path.expand(cache_dir), "rule3_cache.csv")
+  old <- if (nzchar(cf) && file.exists(cf)) tryCatch(utils::read.csv(cf, stringsAsFactors = FALSE), error = function(e) NULL) else NULL
+  fa_at <- function(b) mean(unlist(parallel::mclapply(seq_len(sims), function(i) {
+    set.seed(RULE3$seed + i); r <- ft(SE * matrix(stats::rnorm(length(SE)), nrow(SE)), SE, age_cost = b - 1, jump_cost = 1, eps0 = eps0, decay = decay, max_stage = max_stage)
+    any(lengths(r$cuts) > 0) }, mc.cores = cores, mc.set.seed = FALSE)))
+  g <- RULE3$grid; hit <- if (!is.null(old) && "key" %in% names(old)) which(old$key == h) else integer(0)
+  if (length(hit)) { o <- old[hit[1], ]           # first tier as kept; its table may also hold the second-tier midpoint
+    tb <- strsplit(strsplit(o$table, " ", fixed = TRUE)[[1]], ":", fixed = TRUE)
+    out <- list(bic = o$bic, fa = o$fa, tab = data.frame(bic = as.numeric(vapply(tb, `[`, "", 1)), fa = as.numeric(vapply(tb, `[`, "", 2))),
+                sims = o$sims, cached = TRUE)
+  } else {
+    tab <- data.frame(bic = numeric(0), fa = numeric(0))
+    for (b in g) { tab <- rbind(tab, data.frame(bic = b, fa = fa_at(b))); if (utils::tail(tab$fa, 1) <= RULE3$fa_max) break }
+    i <- match(utils::tail(tab$bic, 1), g)
+    if (utils::tail(tab$fa, 1) <= RULE3$fa_max && i > 1) { mid <- (g[i] + g[i - 1]) / 2; tab <- rbind(tab, data.frame(bic = mid, fa = fa_at(mid))) }
+    tab <- tab[order(tab$bic), ]
+    pick <- if (any(tab$fa <= RULE3$fa_max)) min(tab$bic[tab$fa <= RULE3$fa_max]) else max(g)
+    out <- list(bic = pick, fa = tab$fa[tab$bic == pick][1], tab = tab, sims = sims, cached = FALSE)
+  }
+  ## second tier: the first grid value at or under fa_max2 (every grid value up to the first-tier one is in the table) and the midpoint below it
+  tab <- out$tab; gt <- tab[tab$bic %in% g, , drop = FALSE]; gt <- gt[order(gt$bic), , drop = FALSE]; j <- which(gt$fa <= RULE3$fa_max2)[1]; added <- FALSE
+  if (!is.na(j)) { i2 <- match(gt$bic[j], g)
+    if (i2 > 1) { mid2 <- (g[i2] + g[i2 - 1]) / 2
+      if (!any(abs(tab$bic - mid2) < 1e-9)) { tab <- rbind(tab, data.frame(bic = mid2, fa = fa_at(mid2))); tab <- tab[order(tab$bic), ]; added <- TRUE } } }
+  ok2 <- tab$fa <= RULE3$fa_max2
+  out$tab <- tab; out$bic2 <- if (any(ok2)) min(tab$bic[ok2]) else max(g); out$fa2 <- tab$fa[abs(tab$bic - out$bic2) < 1e-9][1]
+  if (nzchar(cf) && (!out$cached || added)) try({ dir.create(dirname(cf), showWarnings = FALSE, recursive = TRUE)
+    row <- data.frame(key = h, bic = out$bic, fa = out$fa, sims = out$sims, table = paste(sprintf("%g:%.6f", tab$bic, tab$fa), collapse = " "),
+                      time = format(Sys.time(), "%Y-%m-%d %H:%M"), stringsAsFactors = FALSE)
+    keep <- if (!is.null(old) && "key" %in% names(old)) old[old$key != h, names(row), drop = FALSE] else NULL
+    utils::write.csv(if (!is.null(keep) && nrow(keep)) rbind(keep, row) else row, cf, row.names = FALSE) }, silent = TRUE)
+  out
+}
+rule3_txt <- function(r) sprintf("multiplier %g by rule 3 (false alarm %.1f%% in %d data sets with no change; %s)%s", r$bic, 100 * r$fa, r$sims,
+                                 paste(sprintf("%g: %.1f%%", r$tab$bic, 100 * r$tab$fa), collapse = ", "), if (isTRUE(r$cached)) " [reused from rule3_cache.csv]" else "")
+rule3_txt2 <- function(r) if (is.null(r$bic2)) "not available" else
+  sprintf("multiplier %g (false alarm %.1f%%; the same rule with at most %g%%)%s", r$bic2, 100 * r$fa2, 100 * RULE3$fa_max2,
+          if (isTRUE(all.equal(r$bic2, r$bic))) ": the same as the main multiplier" else if (r$fa2 > RULE3$fa_max2) ": no multiplier on the grid reaches it" else "")
+## line 3 at another multiplier on the same per-age estimates (the second tier): levels, jumps and change ages as step2 makes them
+line3_at <- function(R, bic) {
+  f <- ft_line3(R$Y, R$SE, age_cost = bic - 1, jump_cost = 1, eps0 = cfg$FT_EPS0, decay = cfg$FT_DECAY, max_stage = cfg$FT_STAGES)
+  b <- nrow(R$Y); Wm <- 1 / R$SE^2; B <- R$B; B[] <- NA_real_; delta <- matrix(0, b - 1, ncol(R$Y), dimnames = list(NULL, colnames(R$Y)))
+  for (k in seq_len(ncol(R$Y))) { cu <- f$cuts[[k]]; st <- c(1L, cu); en <- c(cu - 1L, b)
+    lev <- vapply(seq_along(st), function(i) sum(Wm[st[i]:en[i], k] * R$Y[st[i]:en[i], k]) / sum(Wm[st[i]:en[i], k]), numeric(1))
+    B[, k] <- rep(lev, en - st + 1L); if (length(cu)) delta[cu - 1L, k] <- diff(lev) }
+  pos <- which(apply(delta, 1, function(v) sqrt(sum(v^2))) > 0)
+  list(bic = bic, cps = R$age_keep[pos + 1], jumps = delta[pos, , drop = FALSE], B = B, crit = f$crit, misfit = f$misfit, n_ages = f$n_ages,
+       n_jumps = f$n_jumps, cuts = f$cuts)
+}
+## the SE table of step2 (age groups with every estimate and SE usable), for rule 3
+se_table <- function(pa) {
+  wide_e <- pa %>% select(age_grid, term, estimate) %>% pivot_wider(names_from = term, values_from = estimate) %>% arrange(age_grid)
+  wide_s <- pa %>% select(age_grid, term, se) %>% pivot_wider(names_from = term, values_from = se) %>% arrange(age_grid)
+  Y_all <- as.matrix(wide_e[, biomarkers, drop = FALSE]); SE_all <- as.matrix(wide_s[, biomarkers, drop = FALSE])
+  keep_row <- apply(Y_all, 1, function(r) all(is.finite(r))) & apply(SE_all, 1, function(r) all(is.finite(r) & r > 0))
+  SE_all[keep_row, , drop = FALSE]
 }
 ridge_init <- function(X, y) {      # ridge fit, penalty chosen by generalized cross-validation
   s <- svd(X); d2 <- s$d^2; uy <- as.numeric(crossprod(s$u, y)); n <- length(y)
@@ -447,8 +540,18 @@ real_cps <- function(r) { v <- r$cps; if (isTRUE(r$level_only) && length(v) && r
 hdr("Settings")
 BINS <- if (cfg$AGE_EST == "bins") make_bins(raw) else NULL
 merged <- if (is.null(BINS)) character(0) else vapply(Filter(function(x) length(x) > 1, BINS), function(x) paste0(min(x), "-", max(x)), "")
+R3 <- NULL
+if (cfg$RULE3) {                    # rule 3 needs the standard errors of the per-age estimates: the same models as run_once below
+  d3 <- raw; for (bm in biomarkers) d3[[bm]] <- as.numeric(scale(d3[[bm]]))
+  SE3 <- se_table(step1(d3, BINS)); rm(d3)
+  if (nrow(SE3) < 5) stop("The fit failed (too few usable age points).", call. = FALSE)
+  R3 <- rule3_bic(SE3, cores = cfg$N_CORES, cache_dir = COH$dir, eps0 = cfg$FT_EPS0, decay = cfg$FT_DECAY, max_stage = cfg$FT_STAGES)
+  cfg$BIC_C <- R3$bic
+}
 cat(sprintf("  script: dementia_cp_07_tune.R, version %s\n", SCRIPT_VERSION))
-cat(sprintf("  input: %s | N %s, dementia cases %s\n", basename(loc), format(N_ALL, big.mark = ","), format(EV_ALL, big.mark = ",")))
+cat(sprintf("  input: %s | N %s, %s cases %s%s\n", basename(loc), format(N_ALL, big.mark = ","), COH$label, format(EV_ALL, big.mark = ","), COH$note))
+if (!is.null(R3)) cat(sprintf("  penalty: %s\n", rule3_txt(R3)))
+if (!is.null(R3)) cat(sprintf("  second tier: %s; its change points are listed after the main result\n", rule3_txt2(R3)))
 cat(sprintf("  METHOD %s%s | biomarkers: %s\n", cfg$METHOD, if (nzchar(cfg$LABEL)) paste0(" [", cfg$LABEL, "]") else "", paste(biomarkers, collapse = ", ")))
 if (length(cfg$MEASURED_ONLY)) cat(sprintf("  only people with a measured value of: %s  (main analysis: N %s, cases %s)\n", paste(cfg$MEASURED_ONLY, collapse = ", "),
                                            format(N_MAIN, big.mark = ","), format(EV_MAIN, big.mark = ",")))
@@ -469,6 +572,7 @@ cat(sprintf("  fit: weights %s | starting level %s | sparsegl rescaling %s | cri
 
 R0 <- run_once(raw, BINS)
 if (!isTRUE(R0$ok)) stop("The fit failed (too few usable age points).", call. = FALSE)
+if (!is.null(R3) && !identical(dim(R0$SE), dim(SE3))) stop("internal check: the rule-3 table does not match the fit.", call. = FALSE)
 if (cfg$AGE_EST == "bins") {
   hdr("Does each biomarker's effect vary with age at all?")
   cat("  From the separate age groups, before any change-point search. 'same at every age' = test that the effect is constant;\n")
@@ -484,7 +588,7 @@ if (cfg$AGE_EST == "bins") {
     p_trend <- 2 * stats::pnorm(-abs(slope / se_s))
     ## straight-line fit: effect(age) = m + slope x (age - am); it is zero at am - m / slope (delta-method 95% interval)
     a0 <- am - m / slope; se0 <- sqrt(se_m^2 / slope^2 + m^2 * se_s^2 / slope^4)
-    cross <- if (p_trend < 0.01 && is.finite(a0) && a0 > 45 && a0 < 80) sprintf("%.0f (%.0f to %.0f)", a0, a0 - 1.96 * se0, a0 + 1.96 * se0) else "-"
+    cross <- if (p_trend < 0.01 && is.finite(a0) && a0 > cfg$AGE_MIN && a0 < 80) sprintf("%.0f (%.0f to %.0f)", a0, a0 - 1.96 * se0, a0 + 1.96 * se0) else "-"
     pv <- function(p) if (p < 0.0001) "<0.0001" else sprintf("%.4f", p)
     cat(sprintf("    %-8s %14.3f %22s %18s %22s %30s\n", bm, m, pv(stats::pchisq(Q, nrow(x) - 1, lower.tail = FALSE)), pv(p_trend),
                 sprintf("%+.3f", 10 * slope), cross))
@@ -560,10 +664,38 @@ if (!is.null(R0$desc) && cfg$REFIT && cfg$CRIT == "known" && is.finite(R0$sel$cr
   if (length(CP) && which.min(cr) != 3) cat("  Here the steps are not the best description: they are one way to summarise a change that the straight line describes with fewer parameters.\n")
 }
 
+## second tier (rule 3 with at most 10%): line 3 at that multiplier on the same per-age estimates
+T2 <- NULL
+if (!is.null(R3) && cfg$SEARCH == "ft" && cfg$SHAPE == "step") {
+  hdr(sprintf("Second tier (false alarm up to %g%%)", 100 * RULE3$fa_max2))
+  if (isTRUE(all.equal(R3$bic2, cfg$BIC_C))) {
+    cat(sprintf("  Rule 3 gives the same multiplier for both tiers (%g): the second tier is the main result above.\n", cfg$BIC_C))
+  } else {
+    T2 <- line3_at(R0, R3$bic2); new2 <- T2$cps[!vapply(T2$cps, function(a) any(abs(a - CP) <= 2), logical(1))]
+    cat(sprintf("  Line 3 with multiplier %g: the smallest with which line 3 reports a change point in at most %g%% of the data sets with no change\n",
+                T2$bic, 100 * RULE3$fa_max2))
+    cat(sprintf("  (here %.1f%%; the main result above keeps at most %g%%). Report these as a second tier, together with this false-alarm rate.\n",
+                100 * R3$fa2, 100 * RULE3$fa_max))
+    cat(sprintf("  Final: %d change age(s), %d jump(s), misfit %.1f, combined criterion %.1f (with multiplier %g)\n", T2$n_ages, T2$n_jumps, T2$misfit, T2$crit, T2$bic))
+    cat(sprintf("\n  CHANGE POINTS, SECOND TIER (%d): %s%s\n", length(T2$cps), if (length(T2$cps)) paste(T2$cps, collapse = ", ") else "none",
+                if (length(new2)) sprintf("   (more than 2 years from every main change point: %s)", paste(new2, collapse = ", ")) else
+                if (setequal(T2$cps, CP)) "   (the same ages as the main result)" else "   (each within 2 years of a main change point)"))
+    if (length(T2$cps)) {
+      cat("\n  Jump at each change point (log-odds per SD; 0 = that biomarker does not change there):\n")
+      cat(sprintf("    %-6s%s\n", "age", paste(sprintf("%9s", biomarkers), collapse = "")))
+      for (i in seq_along(T2$cps)) cat(sprintf("    %-6d%s\n", T2$cps[i], paste(sprintf("%9.3f", T2$jumps[i, ]), collapse = "")))
+    }
+    s2 <- c(R0$age_keep[1], T2$cps); e2 <- c(T2$cps - 1, 79)
+    cat("\n  Fitted effect in each age segment (log-odds per SD):\n")
+    cat(sprintf("    %-9s%s\n", "ages", paste(sprintf("%9s", biomarkers), collapse = "")))
+    for (i in seq_along(s2)) cat(sprintf("    %-9s%s\n", paste0(s2[i], "-", e2[i]), paste(sprintf("%9.3f", T2$B[row_of(s2[i]), ]), collapse = "")))
+  }
+}
+
 ## exact search: the same search at other penalties, with simulated false-alarm rates; and step versus straight line
 PEN_TAB <- ""; STEP_LINE <- ""
 if (cfg$SEARCH %in% c("exact", "ft")) {
-  grid <- sort(unique(c(1.5, 2, 2.5, 3, 4, cfg$BIC_C))); logn <- log(R0$n); Wm <- 1 / R0$SE^2
+  grid <- sort(unique(c(1.5, 2, 2.5, 3, 4, cfg$BIC_C, if (!is.null(T2)) T2$bic))); logn <- log(R0$n); Wm <- 1 / R0$SE^2
   cps_at <- function(tabs, cc) lapply(tabs, function(t) R0$age_keep[seg_pick(t, cc * logn)$cuts])
   fa <- rep(NA_real_, length(grid))
   if (cfg$NULL_SIMS > 0) {          # data sets with no change with age: estimate = constant + SE x noise
@@ -583,7 +715,8 @@ if (cfg$SEARCH %in% c("exact", "ft")) {
   for (i in seq_along(grid)) {
     cc <- cps_at(R0$tabs, grid[i]); has <- vapply(cc, length, integer(1)) > 0
     txt <- if (any(has)) paste(sprintf("%s %s", biomarkers[has], vapply(cc[has], paste, "", collapse = ", ")), collapse = " | ") else "none"
-    cat(sprintf("    %-9s %12s   %s%s\n", format(grid[i]), if (is.na(fa[i])) "-" else sprintf("%.1f%%", 100 * fa[i]), txt, if (isTRUE(all.equal(grid[i], cfg$BIC_C))) "   <- this run" else ""))
+    cat(sprintf("    %-9s %12s   %s%s\n", format(grid[i]), if (is.na(fa[i])) "-" else sprintf("%.1f%%", 100 * fa[i]), txt, if (isTRUE(all.equal(grid[i], cfg$BIC_C))) "   <- this run" else
+                if (!is.null(T2) && isTRUE(all.equal(grid[i], T2$bic))) "   <- second tier" else ""))
     PEN_TAB <- paste0(PEN_TAB, if (nzchar(PEN_TAB)) " ; " else "", format(grid[i]), ": ", txt)
   }
   has <- which(vapply(cps_at(R0$tabs, min(grid)), length, integer(1)) > 0)   # every biomarker with a change point at any penalty in the table above
@@ -612,7 +745,7 @@ if (cfg$SEARCH %in% c("exact", "ft")) {
 
 ## figure: per-age estimates with 95% intervals, the fitted steps (solid) and the straight line (dashed)
 if (cfg$PRINT_PERAGE && cfg$SHAPE == "step") {
-  fig_dir <- path.expand("~/dementia_v9"); dir.create(fig_dir, showWarnings = FALSE)
+  fig_dir <- path.expand(COH$dir); dir.create(fig_dir, showWarnings = FALSE)
   fig <- file.path(fig_dir, sprintf("tune_fig_%s_%s.png", if (nzchar(cfg$LABEL)) gsub("[^A-Za-z0-9]+", "-", cfg$LABEL) else cfg$METHOD, format(Sys.time(), "%m%d-%H%M")))
   ok <- tryCatch({
     opened <- tryCatch({ grDevices::png(fig, width = 2400, height = 1500, res = 200, type = "cairo"); TRUE }, error = function(e) FALSE, warning = function(w) FALSE)
@@ -623,19 +756,25 @@ if (cfg$PRINT_PERAGE && cfg$SHAPE == "step") {
       mid <- if (cfg$AGE_EST == "bins") (x$age_grid + x$age_to + 1) / 2 else x$age_grid
       lo <- x$estimate - 1.96 * x$se; hi <- x$estimate + 1.96 * x$se
       yl <- range(c(stats::quantile(lo, 0.03), stats::quantile(hi, 0.97), R0$B[, k]))
-      graphics::plot(mid, x$estimate, type = "n", xlim = c(45, 80), ylim = yl, xlab = "age at baseline", ylab = "effect on dementia (log-odds per SD)",
+      graphics::plot(mid, x$estimate, type = "n", xlim = c(cfg$AGE_MIN, 80), ylim = yl, xlab = "age at baseline", ylab = sprintf("effect on %s (log-odds per SD)", COH$label),
                      main = toupper(biomarkers[k]))
       graphics::abline(h = 0, col = "grey50"); if (length(CP)) graphics::abline(v = CP, col = "grey75", lty = 3)
       graphics::segments(mid, pmax(lo, yl[1] - 1), mid, pmin(hi, yl[2] + 1), col = "grey60")
       graphics::points(mid, x$estimate, pch = 16, cex = 0.7, col = "grey25")
       w <- 1 / x$se^2; lf <- stats::lm(x$estimate ~ mid, weights = w)
-      graphics::lines(c(45, 80), stats::predict(lf, data.frame(mid = c(45, 80))), lty = 2, lwd = 1.6, col = "#1f77b4")
+      graphics::lines(c(cfg$AGE_MIN, 80), stats::predict(lf, data.frame(mid = c(cfg$AGE_MIN, 80))), lty = 2, lwd = 1.6, col = "#1f77b4")
       st <- c(R0$age_keep, 80); for (i in seq_along(R0$age_keep)) graphics::segments(st[i], R0$B[i, k], st[i + 1], R0$B[i, k], lwd = 2.2, col = "#d62728")
+      if (!is.null(T2)) { if (length(setdiff(T2$cps, CP))) graphics::abline(v = setdiff(T2$cps, CP), col = "#c5b0d5", lty = 3)
+        for (i in seq_along(R0$age_keep)) graphics::segments(st[i], T2$B[i, k], st[i + 1], T2$B[i, k], lwd = 1.8, lty = 3, col = "#9467bd") }
     }
     if (K < nr * min(K, 3)) { graphics::plot.new()
-      graphics::legend("center", bty = "n", cex = 1.05, lwd = c(NA, 2.2, 1.6, 1), lty = c(NA, 1, 2, 3), pch = c(16, NA, NA, NA),
+      if (is.null(T2)) graphics::legend("center", bty = "n", cex = 1.05, lwd = c(NA, 2.2, 1.6, 1), lty = c(NA, 1, 2, 3), pch = c(16, NA, NA, NA),
                        col = c("grey25", "#d62728", "#1f77b4", "grey60"),
-                       legend = c("estimate of one age group, 95% interval", "fitted steps", "straight line", "change point found")) }
+                       legend = c("estimate of one age group, 95% interval", "fitted steps", "straight line", "change point found")) else
+      graphics::legend("center", bty = "n", cex = 1.05, lwd = c(NA, 2.2, 1.6, 1, 1.8, 1), lty = c(NA, 1, 2, 3, 3, 3), pch = c(16, NA, NA, NA, NA, NA),
+                       col = c("grey25", "#d62728", "#1f77b4", "grey60", "#9467bd", "#c5b0d5"),
+                       legend = c("estimate of one age group, 95% interval", sprintf("fitted steps (main, x%g)", cfg$BIC_C), "straight line", "change point found",
+                                  sprintf("second-tier steps (x%g)", T2$bic), "change point of the second tier only")) }
     grDevices::dev.off(); TRUE
   }, error = function(e) { try(grDevices::dev.off(), silent = TRUE); FALSE })
   cat(if (ok) sprintf("\n  figure saved: %s\n  (open it from the Files pane; it shows estimates only, no counts of people)\n", sub(path.expand("~"), "~", fig, fixed = TRUE))
@@ -676,11 +815,11 @@ if (cfg$N_BOOT > 0) {
       for (a in CP) cat(sprintf("    age %d   %3.0f%%  %s\n", a, 100 * win(a), strrep("#", round(40 * win(a)))))
       stab_txt <- paste(sprintf("%d:%.0f%%", CP, 100 * vapply(CP, win, numeric(1))), collapse = " ")
     }
-    freq <- vapply(46:79, function(a) mean(vapply(res, function(v) a %in% v, logical(1))), numeric(1))
+    freq <- vapply((cfg$AGE_MIN + 1L):79, function(a) mean(vapply(res, function(v) a %in% v, logical(1))), numeric(1))
     show <- which(freq >= 0.10)
     cat("\n  ages with a change point in at least 10% of resamples (exact age):\n")
-    if (length(show)) for (i in show) cat(sprintf("    age %d   %3.0f%%  %s\n", 45 + i, 100 * freq[i], strrep("#", round(40 * freq[i])))) else cat("    none\n")
-    wins <- list("45-49" = 45:49, "50-54" = 50:54, "55-59" = 55:59, "60-64" = 60:64, "65-69" = 65:69, "70-74" = 70:74, "75-79" = 75:79)
+    if (length(show)) for (i in show) cat(sprintf("    age %d   %3.0f%%  %s\n", cfg$AGE_MIN + i, 100 * freq[i], strrep("#", round(40 * freq[i])))) else cat("    none\n")
+    w0 <- seq(cfg$AGE_MIN, 79, by = 5); wins <- setNames(lapply(w0, function(a) a:min(a + 4L, 79L)), sprintf("%d-%d", w0, pmin(w0 + 4L, 79L)))
     cat("\n  share of resamples in which each biomarker has a jump inside a 5-year window (this allows for a change point\n")
     cat("  landing a year or two apart from one resample to the next):\n")
     cat(sprintf("    %-8s%s\n", "", paste(sprintf("%8s", names(wins)), collapse = "")))
@@ -688,7 +827,9 @@ if (cfg$N_BOOT > 0) {
       sprintf("%7.0f%%", 100 * mean(vapply(full, function(r) any(r$cps %in% w & abs(r$jumps[, k]) > 1e-8), logical(1)))), ""), collapse = "")))
     cat(sprintf("    %-8s%s\n", "any", paste(vapply(wins, function(w) sprintf("%7.0f%%", 100 * mean(vapply(res, function(v) any(v %in% w), logical(1)))), ""), collapse = "")))
     cat("  reading: this table says how firmly the AGES are pinned down, not whether the effects change with age (that is the test table above).\n")
-    if (cfg$SEARCH %in% c("exact", "ft")) {
+    if (.COH != "dementia") {
+      cat("  (simulated reference shares exist for the dementia cohort only; they are not shown for this cohort)\n")
+    } else if (cfg$SEARCH %in% c("exact", "ft")) {
       if (cfg$SEARCH == "ft") cat("  (the reference numbers below were simulated with the exact search)\n")
       cat("  With a strict penalty, a random half of the cohort often does not reach the bar at all, even when the jump is real. In simulations\n")
       cat("  of the v9 size (exact search, BIC x 2.5; share of half-samples with that biomarker's jump within 1 year of the one found):\n")
@@ -714,7 +855,7 @@ if (cfg$N_BOOT > 0) {
 }
 
 ## ---- log ------------------------------------------------------------------------------------
-out_dir <- path.expand("~/dementia_v9"); dir.create(out_dir, showWarnings = FALSE)
+out_dir <- path.expand(COH$dir); dir.create(out_dir, showWarnings = FALSE)
 log_file <- file.path(out_dir, "tune_log.csv")
 row <- data.frame(time = format(Sys.time(), "%Y-%m-%d %H:%M", tz = "UTC"), label = cfg$LABEL, input = basename(loc), n = N_ALL, cases = EV_ALL,
                   method = cfg$METHOD, shape = cfg$SHAPE, biomarkers = paste(biomarkers, collapse = "+"), age_est = cfg$AGE_EST, weight = cfg$WEIGHT, base_pen = cfg$BASE_PEN,
@@ -724,7 +865,8 @@ row <- data.frame(time = format(Sys.time(), "%Y-%m-%d %H:%M", tz = "UTC"), label
                   crit_no_change = if (is.na(DESC[["none"]])) "" else sprintf("%.1f", DESC[["none"]]), crit_line = if (is.na(DESC[["line"]])) "" else sprintf("%.1f", DESC[["line"]]),
                   crit_steps = if (is.na(DESC[["step"]])) "" else sprintf("%.1f", DESC[["step"]]), line_for = paste(line_bm, collapse = "+"), version = SCRIPT_VERSION,
                   search = cfg$SEARCH, ft_settings = if (cfg$SEARCH == "ft") sprintf("eps %g, x %g, %d stages", cfg$FT_EPS0, cfg$FT_DECAY, cfg$FT_STAGES) else "", other_penalties = PEN_TAB, step_vs_line = STEP_LINE, adjust = paste(cfg$ADJUST, collapse = "+"), measured_only = paste(cfg$MEASURED_ONLY, collapse = "+"),
-                  share_no_cp = if (is.na(zero_share)) "" else sprintf("%.0f%%", 100 * zero_share), stringsAsFactors = FALSE)
+                  share_no_cp = if (is.na(zero_share)) "" else sprintf("%.0f%%", 100 * zero_share),
+                  bic_c2 = if (is.null(T2)) "" else format(T2$bic), change_points2 = if (is.null(T2)) "" else paste(T2$cps, collapse = " "), stringsAsFactors = FALSE)
 old <- if (file.exists(log_file)) tryCatch(utils::read.csv(log_file, stringsAsFactors = FALSE, colClasses = "character"), error = function(e) NULL)
 if (!is.null(old) && nrow(old) && !"search" %in% names(old)) old$search <- "sgl"   # runs logged before version 6 all used the lasso-path search
 row[] <- lapply(row, as.character)
@@ -743,9 +885,10 @@ for (i in seq_len(nrow(tl))) {
   dd <- c(dflt[[tl$method[i]]], common)
   d <- paste(unlist(lapply(names(dd), function(k) if (nzchar(tl[[k]][i]) && !identical(tl[[k]][i], dd[[k]])) paste0(k, "=", tl[[k]][i]))), collapse = ", ")
   cat(sprintf("  %2d. %-6s%s%s | CPs: %s%s\n", nrow(LOG) - nrow(tl) + i, tl$method[i], if (nzchar(tl$label[i])) paste0(" [", tl$label[i], "]") else "",
-              if (nzchar(d)) paste0(" (", d, ")") else "", if (nzchar(tl$change_points[i])) tl$change_points[i] else "none",
+              if (nzchar(d)) paste0(" (", d, ")") else "", paste0(if (nzchar(tl$change_points[i])) tl$change_points[i] else "none",
+                if ("bic_c2" %in% names(tl) && nzchar(tl$bic_c2[i])) sprintf(" | 2nd tier (x%s): %s", tl$bic_c2[i], if (nzchar(tl$change_points2[i])) tl$change_points2[i] else "none") else ""),
               if (tl$n_boot[i] != "0") sprintf(" | stability: %s; no CP in %s of resamples", if (nzchar(tl$stability[i])) tl$stability[i] else "-", tl$share_no_cp[i]) else ""))
 }
 cat(sprintf("\nruntime %.1f min\n", as.numeric(difftime(Sys.time(), t0, units = "mins"))))
-TUNE_RESULT <- R0
+TUNE_RESULT <- R0; TUNE_RESULT$bic_c <- cfg$BIC_C; TUNE_RESULT$rule3 <- R3; TUNE_RESULT$cohort <- .COH; TUNE_RESULT$tier2 <- T2
 if (!KEEP) suppressWarnings(rm(list = intersect(.TUNE_NAMES, ls(envir = globalenv())), envir = globalenv()))

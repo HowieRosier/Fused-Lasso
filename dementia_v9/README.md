@@ -4,6 +4,9 @@ Scripts for the dementia analysis on the All of Us Controlled Tier v9 data (C202
 change-point method, the two baselines, and the checks. They run in R inside the Researcher Workbench.
 This folder holds code only. Participant-level data stay in the Workbench.
 
+The change-point scripts (07, 08, 10, 13) also run the CVD cohort with `COHORT <- "cvd"`; the CVD cohort and its
+run order are in [`../cvd_v9/`](../cvd_v9/).
+
 ## What the analysis does
 
 1. **Per-age effects.** Participants are grouped by baseline age (one-year groups; neighbouring ages are merged
@@ -17,7 +20,10 @@ This folder holds code only. Participant-level data stay in the Workbench.
      weight and the penalty strength are chosen along the path by a BIC-type criterion,
      misfit + log(n) x (1.5 per change age + 1 per jump), scaled by a multiplier.
 3. **Penalty multiplier.** Set by rule: the smallest value at which data simulated with no change produce a
-   change point in at most 5% of data sets.
+   change point in at most 5% of data sets. For CVD (or any cohort with `BIC_C <- "rule3"`), `dementia_cp_07_tune.R`
+   computes this rule itself ("rule 3": the grid 1.5, 2, 2.5, 3, ... and the midpoint below the first passing value,
+   500 data sets with no change). A second tier, the same rule with at most 10%, is printed after the main result;
+   08, 10 and 13 report it too. Change points are reported as found; nearby change points are not merged.
 4. **Cox evaluation.** Each line's change points enter a Cox model in which a biomarker has its own effect
    between its change points; the model is compared with one whose effects are constant in age.
 

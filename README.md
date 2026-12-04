@@ -43,8 +43,9 @@ source("R/step2_group_lasso.R")
 
 `result/` — change point tables and fused coefficient curves for each step.
 
-## Dementia analysis on All of Us v9
+## Dementia and CVD analyses on All of Us v9
 
 The current code for the dementia analysis (cohort construction, the fine-tuned sparse group lasso, the two
 baselines, Cox evaluation and sensitivity checks) is in [`dementia_v9/`](dementia_v9/); see its README for the
-run order. The folders `dementia/`, `standard/` and `v2/` hold the earlier versions.
+run order. The CVD analysis (first MI or stroke) uses the same change-point scripts; its cohort and run order are
+in [`cvd_v9/`](cvd_v9/). The folders `dementia/`, `standard/` and `v2/` hold the earlier versions.
