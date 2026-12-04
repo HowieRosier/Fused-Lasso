@@ -48,4 +48,6 @@ source("R/step2_group_lasso.R")
 The current code for the dementia analysis (cohort construction, the fine-tuned sparse group lasso, the two
 baselines, Cox evaluation and sensitivity checks) is in [`dementia_v9/`](dementia_v9/); see its README for the
 run order. The CVD analysis (first MI or stroke) uses the same change-point scripts; its cohort and run order are
-in [`cvd_v9/`](cvd_v9/). The folders `dementia/`, `standard/` and `v2/` hold the earlier versions.
+in [`cvd_v9/`](cvd_v9/). Other diseases use the same scripts with `COHORT <- "custom"`, and
+`dementia_v9/cp_batch.R` runs many diseases from one table (see the dementia_v9 README). The folders `dementia/`,
+`standard/` and `v2/` hold the earlier versions.

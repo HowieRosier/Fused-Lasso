@@ -31,20 +31,40 @@
 ## Second tier (CVD and later cohorts; decided 2026-12-01): rule 3 with at most 10% false alarm. A and C are repeated at the
 ## second-tier multiplier (A2, C2; C2 without false-alarm rates), B marks it, and the summary lists both tiers. The summary also
 ## counts, among the fine-tuning settings, those that reach the lowest criterion (within 0.5): a higher criterion is a worse fit.
+## Any other cohort (version 1.3): COHORT <- "custom" with IN_CSV and OUTCOME (and the optional TIME, AGE_COL, DISEASE, AGE_MIN, AGE_MAX,
+## OUT_DIR of dementia_cp_07_tune.R 8.3). Rule 3 and both tiers as for CVD. Biomarkers and adjustment: BIOMARKERS and ADJUST if set,
+## otherwise those of the dementia_cp_08_compare.R run on the same file and outcome in this R session, otherwise the paper's five
+## biomarkers without adjustment. The grids are the same for every cohort.
 ## =============================================================================
 
 .o <- function(n, d) if (exists(n, envir = globalenv(), inherits = FALSE)) get(n, envir = globalenv()) else d
 .COH13 <- tolower(as.character(.o("COHORT", "dementia")))
-if (!.COH13 %in% c("dementia", "cvd")) stop("COHORT must be \"dementia\" or \"cvd\".", call. = FALSE)
+if (!.COH13 %in% c("dementia", "cvd", "custom")) stop("COHORT must be \"dementia\", \"cvd\" or \"custom\".", call. = FALSE)
 C13 <- list(dem = .COH13 == "dementia", out = if (.COH13 == "dementia") "Dementia" else "CVD", lab = if (.COH13 == "dementia") "dementia" else "CVD",
             dir = if (.COH13 == "dementia") "~/dementia_v9" else "~/cvd_v9", glob = if (.COH13 == "dementia") "dementia_v9_analysis_*.csv" else "cvd_v9_analysis_*.csv")
-C13$amin <- as.integer(.o("AGE_MIN", if (C13$dem) 45L else 30L))
+C13$amin <- as.integer(.o("AGE_MIN", if (C13$dem) 45L else 30L)); C13$amax <- 79L
 P <- list(IN_CSV = .o("IN_CSV", ""), TUNE_FILE = .o("TUNE_FILE", "~/dementia_cp_07_tune.R"),
           N_CORES = as.integer(.o("N_CORES", max(1L, parallel::detectCores()))), NULL_SIMS = as.integer(.o("NULL_SIMS", if (C13$dem) 400 else 500)))
 suppressWarnings(rm(list = intersect("NULL_SIMS", ls(envir = globalenv())), envir = globalenv()))
 ## fixed before the run (see the header)
 ORIG <- c("sbp", "bmi", "ldlc", "hdl", "trig"); ADJ_ORIG <- c("sex_at_birth", "anti", "imp_bmi", "imp_ldlc", "imp_hdl", "imp_trig")
 if (!C13$dem) ADJ_ORIG <- c("sex_at_birth", "anti", "statin", "imp_sbp", "imp_bmi", "imp_ldlc", "imp_hdl", "imp_trig")   # CVD, fixed with the CVD cohort
+`%||%` <- function(a, b) if (is.null(a)) b else a
+if (.COH13 == "custom") {           # the cohort settings and row rules, from the functions of dementia_cp_07_tune.R 8.3
+  tf0 <- path.expand(P$TUNE_FILE); if (!file.exists(tf0)) stop("dementia_cp_07_tune.R not found at ", tf0, " (set TUNE_FILE).", call. = FALSE)
+  C13$E0 <- new.env(parent = globalenv())
+  for (e in parse(tf0)) if (is.call(e) && is.name(e[[1]]) && as.character(e[[1]]) %in% c("<-", "=") && is.name(e[[2]]) &&
+                            as.character(e[[2]]) %in% c("cust_spec", "cust_prep", "cnt", "drop_txt")) eval(e, C13$E0)
+  if (!exists("cust_prep", envir = C13$E0, inherits = FALSE)) stop("dementia_cp_07_tune.R is older than version 8.3: COHORT = \"custom\" needs 8.3.", call. = FALSE)
+  C13$cs <- C13$E0$cust_spec(); C13$lab <- C13$cs$label; C13$dir <- C13$cs$dir; C13$amin <- C13$cs$age_min; C13$amax <- C13$cs$age_max; P$IN_CSV <- C13$cs$file
+  C13$cmp_ok <- exists("CMP_RESULT") && identical(CMP_RESULT$cohort, "custom") && identical(CMP_RESULT$outcome, C13$cs$out) &&
+    identical(normalizePath(CMP_RESULT$file %||% "", mustWork = FALSE), normalizePath(C13$cs$file, mustWork = FALSE))
+  C13$src <- c(biomarkers = if (exists("BIOMARKERS", envir = globalenv(), inherits = FALSE)) "BIOMARKERS" else if (C13$cmp_ok) "the 08 run in this R session" else "default",
+               adjust = if (exists("ADJUST", envir = globalenv(), inherits = FALSE)) "ADJUST" else if (C13$cmp_ok) "the 08 run in this R session" else "default (none)")
+  ORIG <- as.character(.o("BIOMARKERS", if (C13$cmp_ok) CMP_RESULT$biomarkers else ORIG))
+  ADJ_ORIG <- as.character(.o("ADJUST", if (C13$cmp_ok) (CMP_RESULT$adjust %||% character(0)) else character(0)))
+  suppressWarnings(rm(list = intersect(c("BIOMARKERS", "ADJUST"), ls(envir = globalenv())), envir = globalenv()))
+}
 BIN_GRID <- c(30, 40, 60, 80, 100, 170); BIN_MAIN <- 40; BIC_MAIN <- 2.5
 BIC_GRID <- c(1.5, 2, 2.5, 3, 3.5, 4, 5, 6); FA_MAX <- 0.05                  # rule 3, as dementia_cp_12_panel.R
 FA_MAX2 <- 0.10                                                              # second tier (CVD and later cohorts), as dementia_cp_07_tune.R 8.2
@@ -69,19 +89,25 @@ if (length(setdiff(WANT, ls(E)))) stop("These functions are missing in ", tf, ":
 V07 <- sub('^SCRIPT_VERSION <- "(.*)".*$', "\\1", grep("^SCRIPT_VERSION <-", readLines(tf), value = TRUE)[1])
 set_run <- function(bin_min) {
   E$biomarkers <- ORIG; E$K <- length(ORIG); E$form_txt <- paste("Dementia ~", paste(ORIG, collapse = " + "))
-  E$cfg <- list(AGE_EST = "bins", ADJUST = ADJ_ORIG, BIN_MIN_EVENTS = bin_min, MIN_EVENTS = 100, H_MAX = 10, AGE_MIN = C13$amin)
+  E$cfg <- list(AGE_EST = "bins", ADJUST = ADJ_ORIG, BIN_MIN_EVENTS = bin_min, MIN_EVENTS = 100, H_MAX = 10, AGE_MIN = C13$amin, AGE_MAX = C13$amax)
 }
 
 ## ---- data -----------------------------------------------------------------------------------------
 loc <- if (nzchar(P$IN_CSV)) path.expand(P$IN_CSV) else {
   f <- sort(Sys.glob(path.expand(file.path(C13$dir, C13$glob))), decreasing = TRUE); if (length(f)) f[1] else "" }
-if (!nzchar(loc) || !file.exists(loc)) stop(sprintf("Analysis file not found: run %s first (or set IN_CSV).", if (C13$dem) "dementia_cp_02_v9_cohort.R" else "cvd_cp_02_v9_cohort.R"), call. = FALSE)
+if (!nzchar(loc) || !file.exists(loc)) stop(if (.COH13 == "custom") sprintf("Analysis file not found: %s", loc) else
+  sprintf("Analysis file not found: run %s first (or set IN_CSV).", if (C13$dem) "dementia_cp_02_v9_cohort.R" else "cvd_cp_02_v9_cohort.R"), call. = FALSE)
+C13$drop <- NULL
+if (.COH13 == "custom") {           # the rows of 07 for this cohort (see the header of 07)
+  .cp <- C13$E0$cust_prep(utils::read.csv(loc, check.names = FALSE), C13$cs, ORIG, ADJ_ORIG); A0 <- .cp$d; C13$drop <- .cp$drop; rm(.cp)
+} else {
 A0 <- utils::read.csv(loc, stringsAsFactors = FALSE)
 miss <- setdiff(c(C13$out, "age", ORIG, ADJ_ORIG), names(A0))
 if (length(miss)) stop("The analysis file has no column(s): ", paste(miss, collapse = ", "), call. = FALSE)
 if (!C13$dem || C13$amin != 45L) {   # the rows of 07: time2 > 0, the age range, LDL < 400, TG < 700
   if (!C13$dem) A0$Dementia <- A0[[C13$out]]
   A0 <- A0[is.finite(A0$time2) & A0$time2 > 0 & is.finite(A0$age) & A0$age >= C13$amin & A0$age < 80 & A0$ldlc < 400 & A0$trig < 700, , drop = FALSE] }
+}
 
 prep <- function(bms, adjust) {     # as 07: complete biomarkers; text adjusters -> groups (missing = own group, < 200 pooled)
   d <- A0[stats::complete.cases(A0[, bms, drop = FALSE]), unique(c("Dementia", "age", bms, adjust)), drop = FALSE]
@@ -146,15 +172,19 @@ if (!C13$dem) {                     # CVD: the main multiplier by rule 3, from t
   if (is.null(R3MAIN$bic2)) stop("dementia_cp_07_tune.R is older than version 8.2 (rule 3 without the second tier): upload 8.2 first.", call. = FALSE)
 }
 TIER2 <- !C13$dem && !isTRUE(all.equal(R3MAIN$bic2, BIC_MAIN)); BIC2_MAIN <- if (C13$dem) NA_real_ else R3MAIN$bic2
-cat(sprintf("  script: dementia_cp_13_sensitivity.R, version 1.2 (2026-12-01; grids fixed before the run) | input: %s | N %s, %s cases %s%s\n",
-            basename(loc), format(nrow(D), big.mark = ","), C13$lab, format(sum(D$Dementia), big.mark = ","),
-            if (!C13$dem || C13$amin != 45L) sprintf(" | cohort %s, ages %d-79", .COH13, C13$amin) else ""))
+cnt13 <- function(n) if (is.finite(n) && n >= 1 && n <= 20) "<=20" else format(n, big.mark = ",", scientific = FALSE, trim = TRUE)
+cat(sprintf("  script: dementia_cp_13_sensitivity.R, version 1.3 (2026-12-04; grids fixed before the run) | input: %s | N %s, %s cases %s%s\n",
+            basename(loc), cnt13(nrow(D)), C13$lab, cnt13(sum(D$Dementia)),
+            if (.COH13 == "custom") sprintf(" | cohort %s, ages %d-%d", C13$lab, C13$amin, C13$amax) else
+              if (!C13$dem || C13$amin != 45L) sprintf(" | cohort %s, ages %d-79", .COH13, C13$amin) else ""))
+if (!is.null(C13$drop)) cat("  ", C13$E0$drop_txt(C13$drop, C13$amin, C13$amax), "\n", sep = "")
+if (.COH13 == "custom") cat(sprintf("  biomarkers from: %s | adjustment from: %s\n", C13$src[["biomarkers"]], C13$src[["adjust"]]))
 if (!is.null(R3MAIN)) cat(sprintf("  main multiplier: %g by rule 3 (false alarm %.1f%% in %d data sets; %s)%s\n", R3MAIN$bic, 100 * R3MAIN$fa, R3MAIN$sims,
                                   paste(sprintf("%g: %.1f%%", R3MAIN$tab$bic, 100 * R3MAIN$tab$fa), collapse = ", "), if (isTRUE(R3MAIN$cached)) " [reused from rule3_cache.csv]" else ""))
 if (!C13$dem) cat(sprintf("  second tier: multiplier %g (false alarm %.1f%%; the same rule with at most %g%%)%s\n", BIC2_MAIN, 100 * R3MAIN$fa2, 100 * FA_MAX2,
                           if (TIER2) "" else ": the same as the main multiplier, so the second tier is the main result"))
 cat(sprintf("  functions of dementia_cp_07_tune.R version %s | biomarkers: %s | adjusted for: %s | %d null data sets per false-alarm rate | %d core(s)\n",
-            V07, paste(ORIG, collapse = ", "), paste(ADJ_ORIG, collapse = ", "), P$NULL_SIMS, P$N_CORES))
+            V07, paste(ORIG, collapse = ", "), if (length(ADJ_ORIG)) paste(ADJ_ORIG, collapse = ", ") else "nothing", P$NULL_SIMS, P$N_CORES))
 cat("  '<- main' marks the setting of the main analysis. Jumps in log-odds per SD.\n")
 
 ## ---- A. age groups ----------------------------------------------------------------------------------

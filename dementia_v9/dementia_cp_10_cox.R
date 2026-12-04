@@ -18,6 +18,11 @@
 ## smoking, antihypertensives, statins, ethnicity and the 'filled' flags of the biomarkers; change points from CP_SETS or from
 ## dementia_cp_08_compare.R run on the CVD file in this R session (there are no stored defaults for CVD). When 08 also ran line 3 at
 ## the second-tier multiplier (rule 3 with at most 10% false alarm), that set is added as "line 3  second tier".
+## Any other cohort (version 1.5): COHORT <- "custom" with IN_CSV and OUTCOME (and the optional TIME, AGE_COL, DISEASE, AGE_MIN, AGE_MAX,
+## OUT_DIR of dementia_cp_07_tune.R 8.3, whose functions are read from TUNE_FILE, default ~/dementia_cp_07_tune.R). The rows are those of
+## 07 (plus complete covariates). Covariates: COX_COVARIATES if set; otherwise the ADJUST of the dementia_cp_08_compare.R run on the same
+## file and outcome in this R session; otherwise none. Numeric covariates enter as numbers, text covariates as groups (as ADJUST in 07).
+## Change points: from that 08 run, or CP_SETS.
 ## HOW TO RUN:  source("~/dementia_cp_10_cox.R")          (a few minutes)
 ## Output: model results only (hazard ratios, BIC, C-index). Counts of people are shown only when above 20.
 ## =============================================================================
@@ -25,14 +30,25 @@
 .c10 <- list(COH = tolower(if (exists("COHORT")) as.character(COHORT) else "dementia"),
              IN_CSV = if (exists("IN_CSV")) IN_CSV else "", CP_SETS = if (exists("CP_SETS")) CP_SETS else NULL,
              SHOW_ALL_HR = if (exists("SHOW_ALL_HR")) isTRUE(SHOW_ALL_HR) else FALSE,
-             BIOMARKERS = if (exists("BIOMARKERS")) as.character(BIOMARKERS) else c("sbp", "bmi", "ldlc", "hdl", "trig"))
-suppressWarnings(rm(list = intersect(c("CP_SETS", "SHOW_ALL_HR", "BIOMARKERS"), ls(envir = globalenv())), envir = globalenv()))
+             BIOMARKERS = if (exists("BIOMARKERS")) as.character(BIOMARKERS) else c("sbp", "bmi", "ldlc", "hdl", "trig"),
+             COX_COVARIATES = if (exists("COX_COVARIATES")) as.character(COX_COVARIATES) else NULL,
+             TUNE_FILE = path.expand(if (exists("TUNE_FILE")) TUNE_FILE else "~/dementia_cp_07_tune.R"))
+suppressWarnings(rm(list = intersect(c("CP_SETS", "SHOW_ALL_HR", "BIOMARKERS", "COX_COVARIATES"), ls(envir = globalenv())), envir = globalenv()))
 .c10$five <- identical(.c10$BIOMARKERS, c("sbp", "bmi", "ldlc", "hdl", "trig"))
-if (!.c10$COH %in% c("dementia", "cvd")) stop("COHORT must be \"dementia\" or \"cvd\".", call. = FALSE)
+if (!.c10$COH %in% c("dementia", "cvd", "custom")) stop("COHORT must be \"dementia\", \"cvd\" or \"custom\".", call. = FALSE)
 .c10$dem <- .c10$COH == "dementia"
 .c10$out <- if (.c10$dem) "Dementia" else "CVD"; .c10$lab <- if (.c10$dem) "dementia" else "CVD"
-.c10$amin <- as.integer(if (exists("AGE_MIN")) AGE_MIN else if (.c10$dem) 45L else 30L)
+.c10$amin <- as.integer(if (exists("AGE_MIN")) AGE_MIN else if (.c10$dem) 45L else 30L); .c10$amax <- 79L
 .c10$dir <- if (.c10$dem) "~/dementia_v9" else "~/cvd_v9"
+if (.c10$COH == "custom") {         # the cohort settings and the row rules, from the functions of dementia_cp_07_tune.R 8.3
+  if (!file.exists(.c10$TUNE_FILE)) stop("dementia_cp_07_tune.R was not found at ", .c10$TUNE_FILE, " (set TUNE_FILE).", call. = FALSE)
+  .c10$E <- new.env(parent = globalenv())
+  for (e in parse(.c10$TUNE_FILE)) if (is.call(e) && is.name(e[[1]]) && as.character(e[[1]]) %in% c("<-", "=") && is.name(e[[2]]) &&
+                                       as.character(e[[2]]) %in% c("cust_spec", "cust_prep", "cnt", "drop_txt")) eval(e, .c10$E)
+  if (!exists("cust_prep", envir = .c10$E, inherits = FALSE)) stop("dementia_cp_07_tune.R is older than version 8.3: COHORT = \"custom\" needs 8.3.", call. = FALSE)
+  .c10$cs <- .c10$E$cust_spec(); .c10$out <- "event"; .c10$lab <- .c10$cs$label; .c10$amin <- .c10$cs$age_min; .c10$amax <- .c10$cs$age_max
+  .c10$dir <- .c10$cs$dir; .c10$IN_CSV <- .c10$cs$file
+}
 .c10$surv <- sprintf("Surv(time2, %s)", .c10$out)
 .c10$t0 <- Sys.time(); options(width = 170)
 for (p in c("dplyr", "survival", "splines")) if (!requireNamespace(p, quietly = TRUE)) utils::install.packages(p, quiet = TRUE)
@@ -43,7 +59,7 @@ hdr10 <- function(x) cat("\n==================== ", x, " ====================\n"
 ## small counts (1-20) are never shown, also not when they could be worked out from other cells
 SMALL <- function(n) !is.na(n) & n >= 1 & n <= 20
 msk <- function(n) vapply(suppressWarnings(as.numeric(n)), function(v)
-  if (is.na(v)) "NA" else if (v >= 1 && v <= 20) "<=20" else format(round(v), big.mark = ",", trim = TRUE), character(1))
+  if (is.na(v)) "NA" else if (v >= 1 && v <= 20) "<=20" else format(round(v), big.mark = ",", scientific = FALSE, trim = TRUE), character(1))
 part_mask <- function(cells) {
   cells <- as.numeric(cells); cells[is.na(cells)] <- 0; hide <- SMALL(cells)
   while (any(hide) && (sum(hide) == 1 || SMALL(sum(cells[hide]))) && any(!hide & cells > 0)) {
@@ -55,8 +71,26 @@ exact_shown <- function(x) !grepl("<=|hidden", x)
 
 ## ---- data (the same rows as in dementia_cp_07_tune.R, plus complete covariates) ------------------------------------------------
 .c10$loc <- if (nzchar(.c10$IN_CSV)) path.expand(.c10$IN_CSV) else sort(Sys.glob(path.expand(file.path(.c10$dir, if (.c10$dem) "dementia_v9_analysis_*.csv" else "cvd_v9_analysis_*.csv"))), decreasing = TRUE)[1]
-if (is.na(.c10$loc) || !file.exists(.c10$loc)) stop(sprintf("Cohort file not found. Run %s first, or set IN_CSV.", if (.c10$dem) "dementia_cp_02_v9_cohort.R" else "cvd_cp_02_v9_cohort.R"), call. = FALSE)
+if (is.na(.c10$loc) || !file.exists(.c10$loc)) stop(if (.c10$COH == "custom") sprintf("Cohort file not found: %s", .c10$loc) else
+  sprintf("Cohort file not found. Run %s first, or set IN_CSV.", if (.c10$dem) "dementia_cp_02_v9_cohort.R" else "cvd_cp_02_v9_cohort.R"), call. = FALSE)
 biomarkers <- .c10$BIOMARKERS
+## does a dementia_cp_08_compare.R run of this R session belong to this file (and outcome)?
+.c10$cmp_ok <- exists("CMP_RESULT") && identical(if (is.null(CMP_RESULT$cohort)) "dementia" else CMP_RESULT$cohort, .c10$COH) &&
+  (.c10$dem || identical(normalizePath(CMP_RESULT$file %||% "", mustWork = FALSE), normalizePath(.c10$loc, mustWork = FALSE))) &&
+  (.c10$COH != "custom" || identical(CMP_RESULT$outcome, .c10$cs$out))
+.c10$drop <- NULL
+if (.c10$COH == "custom") {
+  covs <- if (!is.null(.c10$COX_COVARIATES)) .c10$COX_COVARIATES else if (.c10$cmp_ok && !is.null(CMP_RESULT$adjust)) CMP_RESULT$adjust else character(0)
+  .c10$cov_src <- if (!is.null(.c10$COX_COVARIATES)) "COX_COVARIATES" else if (.c10$cmp_ok && !is.null(CMP_RESULT$adjust)) "the ADJUST of the 08 run in this R session" else "none set"
+  .c10$cp <- .c10$E$cust_prep(utils::read.csv(.c10$loc, check.names = FALSE), .c10$cs, biomarkers, covs)
+  dat <- .c10$cp$d; .c10$drop <- .c10$cp$drop; .c10$cp <- NULL; dat$event <- dat$Dementia; dat$Dementia <- NULL
+  for (v in covs) {                 # as ADJUST in 07: numbers stay numbers (rows with a missing value left out); text -> groups, missing = 'unknown', groups under 200 pooled
+    if (is.numeric(dat[[v]]) || is.logical(dat[[v]])) { dat[[v]] <- as.numeric(dat[[v]]); dat <- dat[is.finite(dat[[v]]), , drop = FALSE]
+    } else { x <- as.character(dat[[v]]); x[is.na(x) | !nzchar(x)] <- "unknown"; tb <- table(x); x[x %in% names(tb)[tb < 200]] <- "other (pooled)"; dat[[v]] <- factor(x) }
+  }
+  covs <- covs[vapply(covs, function(v) length(unique(dat[[v]])) > 1, logical(1))]   # a covariate with one value (e.g. sex in a one-sex disease) is left out
+  imps <- character(0); dat <- dat[, c("event", "age", "time2", biomarkers, covs), drop = FALSE]
+} else {
 covs <- if (.c10$dem) c("diabete", "gender", "race", "smoker", "anti", "hearing_loss", "ethnicity", "brain", "depression") else   # as in the paper's scripts
   c("diabete", "gender", "race", "smoker", "anti", "statin", "ethnicity")
 imps <- if (.c10$dem) setdiff(biomarkers, c("sbp", "bmi", "ldlc", "hdl", "trig")) else biomarkers
@@ -67,8 +101,9 @@ if (length(miss)) stop("The cohort file has no column(s): ", paste(miss, collaps
 dat <- dat %>% filter(is.finite(time2), time2 > 0, is.finite(age), age >= .c10$amin, age < 80, ldlc < 400, trig < 700)
 dat <- dat[stats::complete.cases(dat[, c(biomarkers, covs, imps)]), c(.c10$out, "age", "time2", biomarkers, covs, imps)]
 if (!.c10$dem) { imps <- imps[vapply(imps, function(v) length(unique(dat[[v]])) > 1, logical(1))]; dat <- dat[, c(.c10$out, "age", "time2", biomarkers, covs, imps)] }
+}
 for (v in biomarkers) dat[[v]] <- as.numeric(scale(dat[[v]]))                                   # per SD, as in the scripts
-for (v in covs) dat[[v]] <- factor(dat[[v]])
+if (.c10$COH != "custom") for (v in covs) dat[[v]] <- factor(dat[[v]])
 set.seed(42); .c10$tr <- sample(seq_len(nrow(dat)), floor(0.60 * nrow(dat)))                    # the same split for every model
 
 ## ---- change points --------------------------------------------------------------------------------------------------------------
@@ -76,8 +111,6 @@ set.seed(42); .c10$tr <- sample(seq_len(nrow(dat)), floor(0.60 * nrow(dat)))    
 sets <- list("line 1  group lasso, standard"           = setNames(rep(list(48), 5), c("sbp", "bmi", "ldlc", "hdl", "trig")),
              "line 2  fused lasso, standard"           = list(sbp = c(53, 57, 67, 77), hdl = c(70, 74)),
              "line 3  sparse group lasso, fine-tuned"  = list(sbp = 53, hdl = 74))
-.c10$cmp_ok <- exists("CMP_RESULT") && identical(if (is.null(CMP_RESULT$cohort)) "dementia" else CMP_RESULT$cohort, .c10$COH) &&
-  (.c10$dem || identical(normalizePath(CMP_RESULT$file %||% "", mustWork = FALSE), normalizePath(.c10$loc, mustWork = FALSE)))
 if (!is.null(.c10$CP_SETS)) { sets <- .c10$CP_SETS; .c10$src <- "CP_SETS" } else
 if (.c10$cmp_ok && all(c("std1", "std2", "line3ft") %in% names(CMP_RESULT)) && is.null(CMP_RESULT$std1$error) &&
     is.null(CMP_RESULT$std2$error) && is.null(CMP_RESULT$line3ft$error) && identical(CMP_RESULT$biomarkers, biomarkers)) {
@@ -87,7 +120,8 @@ if (.c10$cmp_ok && all(c("std1", "std2", "line3ft") %in% names(CMP_RESULT)) && i
   if (!is.null(CMP_RESULT$line3ft2) && is.null(CMP_RESULT$line3ft2$error))
     sets[[sprintf("line 3  second tier (x%g)", CMP_RESULT$line3ft2$bic)]] <- as_set(CMP_RESULT$line3ft2$per)
   .c10$src <- "the dementia_cp_08_compare.R run in this R session (part B)"
-} else if (!.c10$dem) { stop("COHORT = \"cvd\": set CP_SETS, or run dementia_cp_08_compare.R on the CVD file with the same BIOMARKERS in this R session first.", call. = FALSE)
+} else if (!.c10$dem) { stop(if (.c10$COH == "custom") "COHORT = \"custom\": set CP_SETS, or run dementia_cp_08_compare.R on this file and OUTCOME with the same BIOMARKERS in this R session first." else
+  "COHORT = \"cvd\": set CP_SETS, or run dementia_cp_08_compare.R on the CVD file with the same BIOMARKERS in this R session first.", call. = FALSE)
 } else if (!.c10$five && exists("PANEL_RESULT") && identical(PANEL_RESULT$main$bms, biomarkers)) {
   J <- PANEL_RESULT$main$L$J; x <- setNames(lapply(J, function(j) j$age), biomarkers)
   sets <- list("line 3 fine-tuned, wider panel" = x[vapply(x, length, 1L) > 0])
@@ -96,9 +130,14 @@ if (.c10$cmp_ok && all(c("std1", "std2", "line3ft") %in% names(CMP_RESULT)) && i
 sets <- c(list("no change points" = list()), sets)
 
 hdr10("Settings")
-cat(sprintf("  script: dementia_cp_10_cox.R, version 1.4 (2026-12-01) | cohort file: %s | biomarkers: %s%s\n", basename(.c10$loc), paste(biomarkers, collapse = ", "), if (length(imps)) paste0(" | extra covariates: ", paste(imps, collapse = ", ")) else ""))
+cat(sprintf("  script: dementia_cp_10_cox.R, version 1.5 (2026-12-04) | cohort file: %s | biomarkers: %s%s\n", basename(.c10$loc), paste(biomarkers, collapse = ", "), if (length(imps)) paste0(" | extra covariates: ", paste(imps, collapse = ", ")) else ""))
 cat(sprintf("  people with complete biomarkers and covariates: N %s, %s cases %s | held-out 40%% for the C-index (seed 42)%s\n",
-            msk(nrow(dat)), .c10$lab, msk(sum(dat[[.c10$out]])), if (!.c10$dem || .c10$amin != 45L) sprintf(" | cohort %s, ages %d-79", .c10$COH, .c10$amin) else ""))
+            msk(nrow(dat)), .c10$lab, msk(sum(dat[[.c10$out]])), if (.c10$COH == "custom") sprintf(" | cohort %s, ages %d-%d", .c10$lab, .c10$amin, .c10$amax) else
+              if (!.c10$dem || .c10$amin != 45L) sprintf(" | cohort %s, ages %d-79", .c10$COH, .c10$amin) else ""))
+if (.c10$COH == "custom") {
+  cat("  ", .c10$E$drop_txt(.c10$drop, .c10$amin, .c10$amax), "\n", sep = "")
+  cat(sprintf("  covariates (%s): %s\n", .c10$cov_src, if (length(covs)) paste(covs, collapse = ", ") else "none"))
+}
 cat(sprintf("  change points from: %s\n", .c10$src))
 for (s in names(sets)[-1]) cat(sprintf("    %-40s %s\n", s, if (!length(sets[[s]])) "none" else
   paste(sprintf("%s %s", names(sets[[s]]), vapply(sets[[s]], function(a) paste(sort(a), collapse = ","), "")), collapse = " | ")))
@@ -106,7 +145,7 @@ for (s in names(sets)[-1]) cat(sprintf("    %-40s %s\n", s, if (!length(sets[[s]
 cindex <- function(form) { fit <- suppressWarnings(coxph(form, data = dat[.c10$tr, ]))
   lp <- predict(fit, newdata = dat[-.c10$tr, ], type = "lp")
   concordance(stats::as.formula(paste(.c10$surv, "~ lp")), data = cbind(dat[-.c10$tr, ], lp = lp), reverse = TRUE)$concordance }
-cov_txt <- paste(c(paste0("factor(", covs, ")"), imps), collapse = " + ")
+cov_txt <- if (.c10$COH == "custom") { if (length(covs)) paste(covs, collapse = " + ") else "1" } else paste(c(paste0("factor(", covs, ")"), imps), collapse = " + ")
 
 ## ---- 1. age regimes ------------------------------------------------------------------------------------------------------------
 hdr10("1. Age regimes (as in the paper's scripts): Cox BIC and C-index")
@@ -115,7 +154,7 @@ cat(sprintf("  %s ~ age regimes + %s + %d covariates%s; regimes are cut at every
 reg_out <- list()
 for (s in names(sets)) {
   cps <- sort(unique(unlist(sets[[s]])))
-  if (length(cps)) { edges <- c(.c10$amin, cps, 80)
+  if (length(cps)) { edges <- c(.c10$amin, cps, .c10$amax + 1)
     dat$age_regime <- cut(dat$age, breaks = c(-Inf, cps, Inf), right = FALSE, labels = sprintf("ages %g-%g", head(edges, -1), tail(edges, -1) - 1))
     rt <- "factor(age_regime) + " } else rt <- ""
   form <- stats::as.formula(paste(.c10$surv, "~", rt, paste(biomarkers, collapse = " + "), "+", cov_txt))
@@ -157,7 +196,7 @@ for (s in names(sets)[-1]) {
   for (v in biomarkers) {
     cps <- sort(unique(sets[[s]][[v]]))
     if (!length(cps)) { terms <- c(terms, v); next }
-    seg <- findInterval(dat$age, cps); edges <- c(.c10$amin, cps, 80)
+    seg <- findInterval(dat$age, cps); edges <- c(.c10$amin, cps, .c10$amax + 1)
     for (j in 0:length(cps)) { nmj <- sprintf("%s__s%d", v, j); dat[[nmj]] <- dat[[v]] * (seg == j); terms <- c(terms, nmj)
       seg_lab[[nmj]] <- sprintf("%s, ages %g-%g", v, edges[j + 1], edges[j + 2] - 1) }
   }
@@ -190,11 +229,12 @@ for (s in show_hr) {
 if (!.c10$SHOW_ALL_HR) cat("\n  (SHOW_ALL_HR <- TRUE prints the same table for every line)\n")
 
 ## ---- save --------------------------------------------------------------------------------------------------------------------
-.c10$out_dir <- path.expand(.c10$dir); dir.create(.c10$out_dir, showWarnings = FALSE)
+.c10$out_dir <- path.expand(.c10$dir); dir.create(.c10$out_dir, showWarnings = FALSE, recursive = TRUE)
 .c10$stamp <- format(Sys.time(), "%Y%m%d-%H%M")
 utils::write.csv(reg_out, file.path(.c10$out_dir, sprintf("cox_regimes_%s.csv", .c10$stamp)), row.names = FALSE)
 utils::write.csv(eff_out, file.path(.c10$out_dir, sprintf("cox_effects_%s.csv", .c10$stamp)), row.names = FALSE)
 utils::write.csv(do.call(rbind, hr_out), file.path(.c10$out_dir, sprintf("cox_hr_%s.csv", .c10$stamp)), row.names = FALSE)
-COX_RESULT <- list(regimes = reg_out, effects = eff_out, hr = hr_out, sets = sets)
+COX_RESULT <- list(regimes = reg_out, effects = eff_out, hr = hr_out, sets = sets, cohort = .c10$COH, file = .c10$loc, label = .c10$lab,
+                   outcome = if (.c10$COH == "custom") .c10$cs$out else .c10$out, n = nrow(dat), cases = sum(dat[[.c10$out]]), covariates = c(covs, imps))
 cat(sprintf("\n  saved: %s/cox_{regimes,effects,hr}_%s.csv  (model results only)\n", .c10$dir, .c10$stamp))
 cat(sprintf("\nruntime %.1f min\n", as.numeric(difftime(Sys.time(), .c10$t0, units = "mins"))))
